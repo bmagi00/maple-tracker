@@ -1497,7 +1497,7 @@ export class Session {
   noteLoot(now, t, looks, r, verdict) {
     const l = looks[0], log = (this.lootLog ||= []);
     log.push({ time: new Date(now).toISOString(), born: new Date(t.born).toISOString(), verdict,
-               name: r?.name ?? "", count: r?.count ?? "", second: r?.second ?? "", cost: r ? +r.cost.toFixed(3) : "",
+               name: r?.name ?? "", count: r?.count ?? "", countDoubt: r?.countDoubt ?? "", second: r?.second ?? "", cost: r ? +r.cost.toFixed(3) : "",
                margin: r ? +r.margin.toFixed(3) : "", looks: looks.length, pic: l?.look?.pic ? l.look.pic() : "" });
     if (log.length > Session.LOOT_LOG) log.shift();
   }
@@ -1524,7 +1524,7 @@ export class Session {
         if (!p.asked) {
           if (this.lootAsking) return true;
           p.asked = looks.slice(0, 3); this.lootAsking = true;
-          ask(p.asked.map(l => l.look), this.likelyLoot(), this.lootScale())
+          ask(p.asked.map(l => l.look), this.likelyLoot(), this.lootScale(), this.lootKs.length >= 3)
             .then(a => { p.answer = a ?? null; }, () => { p.failed = true; })
             .finally(() => { this.lootAsking = false; });
           return true;
@@ -1532,7 +1532,7 @@ export class Session {
         if (p.answer === undefined) return true;
         looks = p.asked; r = p.answer;
       } else {
-        r = this.lootMatcher?.ready && looks.length ? this.lootMatcher.identify(looks.slice(0, 3).map(l => l.look), this.likelyLoot(), this.lootScale()) : null;
+        r = this.lootMatcher?.ready && looks.length ? this.lootMatcher.identify(looks.slice(0, 3).map(l => l.look), this.likelyLoot(), this.lootScale(), this.lootKs.length >= 3) : null;
       }
       if (globalThis.LOOT_DEBUG) globalThis.LOOT_DEBUG.push({ now, looks, r, t: p.t });
       if ((this.lootTrail ||= []).length > 200) this.lootTrail.shift();
@@ -1594,6 +1594,7 @@ export class Session {
         // the count is how many came in ("Milk Jug x10" adds 10)
         e.count += qty; this.loot.set(r.name, e); this.itemsSeen += qty;
         t.lootName = r.name; t.lootQty = qty;
+        if (r.countDoubt) this.event(now, "item", `Read ${r.name} x${r.countDoubt}: odd for one pickup and not clear, counted as 1`);
         if (this.map) {                           // remember what drops here
           const mem = (this.mapMemory[this.mapKey()] ||= {});
           mem[r.name] = (mem[r.name] || 0) + 1; this.mapMemoryDirty = true;
@@ -2501,7 +2502,12 @@ function lookDtw(A, B, band = 4, step = 0.3) {
  *  `render(text) -> {w, h, a}` (a: 0-1 coverage, same baseline for all). */
 export class LootMatcher {
   static COUNT_TAIL_MAX = 1.5;   // " earned. (Etc)" drawn worse than this: too unclear, call it x1
-  static COUNT_BETTER = 0.92;     // a number other than 1 must fit this much better
+  static COUNT_BETTER = 0.92;    // a number other than 1 must fit this much better than 1
+  static COUNT_FIT_MAX = 1.15;   // the digits must fit at least this well (real stacks: 0.69-1.05)
+  static COUNT_ODD = 50;         // a stack over this is odd: every look must agree
+  static COUNT_SURE = 0.95;      // ... each fitting at least this well
+  static COUNT_MAX = 200;        // no stack over this is believed
+  static WIDE_SKIP = 4;         // lines that skip the every-size look after it found nothing
   static KIND_RETRY = 0.55;    // a name fitting worse than this: try the other kinds too
   static SUFFIX_MAX = 1.86;    // fixed end "x1 earned. (Etc)" this close, or it's another line
   static COST_MAX = 0.95;      // a name this close, or it is left out
@@ -2712,7 +2718,7 @@ export class LootMatcher {
   }
   /** Name an item from one or more looks of its line.
    *  -> {name, id, type, cost, margin} or null */
-  identify(looks, known = null, kRef = null) {
+  identify(looks, known = null, kRef = null, kSure = false) {
     if (!this.ready || !looks.length) return null;
     this.kRef = kRef;
     try {
@@ -2722,9 +2728,15 @@ export class LootMatcher {
       if (!kRef || (r && (r.item || r.other))) return r;
       // Not an item line at the usual size. If it reads clearly at another
       // size, the size has changed (or was learned wrong): trust the line.
+      // (Looking at every size is the slowest part of naming: once the size
+      // is learned (kSure), when it found nothing, the next few lines skip
+      // it. In town, players' name tags read as lines one after another.)
+      if (kSure && this.wideSkip > 0) { this.wideSkip--; return r; }
       this.kRef = null;
       const r2 = this.identify1(looks, known, null);
-      return r2 && r2.ok && r2.cost < 0.62 && r2.margin > 0.04 ? r2 : r;
+      if (r2 && r2.ok && r2.cost < 0.62 && r2.margin > 0.04) return r2;
+      if (kSure) this.wideSkip = LootMatcher.WIDE_SKIP;
+      return r;
     } finally { this.kRef = null; }
   }
   identify1(looks, known, kRef) {
@@ -2771,21 +2783,25 @@ export class LootMatcher {
     }
     // A track that wandered between lines must read clearly to count.
     if (res && mixed && (res.cost > 0.7 || res.margin < 0.05)) res.ok = false;
-    if (res && res.type && res.k) res.count = this.countOf(parts.map(p => p[0]), res.type, res.k);
+    if (res && res.type && res.k) {
+      const c = this.countOf(parts.map(p => p[0]), res.type, res.k);
+      res.count = c.n; if (c.doubt) res.countDoubt = c.doubt;
+    }
     return res;
   }
   /** How many came in the stack: the number in "x10 earned. (Etc)". The
    *  fixed " earned. (Etc)" places the line; then the part before it ("x10")
    *  is drawn with each digit in turn and compared on its own, at the
    *  line's size. "x1" is by far the commonest: another number must fit
-   *  clearly better. The looks vote. */
+   *  clearly better. The looks vote. -> { n, doubt }: doubt is an odd
+   *  number read but not trusted (counted as 1). */
   countOf(looks, type, k) {
-    const votes = new Map();
+    const votes = new Map(), reads = [];
     for (const look of looks.slice(0, 3)) {
       const T = this.textLook(`earned. (${type})`), tn = T.length / LOOT_ROWS;
       let tail = null;
       for (let n = Math.round(k * tn) - 1; n <= Math.round(k * tn) + 1; n++) { const f = this.fitEnd(look, T, tn, n); if (f && (!tail || f.d < tail.d)) tail = f; }
-      if (!tail || tail.d > LootMatcher.COUNT_TAIL_MAX) { votes.set("1", (votes.get("1") || 0) + 1); continue; }
+      if (!tail || tail.d > LootMatcher.COUNT_TAIL_MAX) { votes.set("1", (votes.get("1") || 0) + 1); reads.push({ s: "1", d: null }); continue; }
       const end = tail.start + Math.round(tail.k * tn), kk = tail.k;
       const fit = digits => {
         const S = this.textLook(`x${digits} earned. (${type})`), sn = S.length / LOOT_ROWS;
@@ -2818,13 +2834,26 @@ export class LootMatcher {
         }
         if (cur && cur.d < best.d) best = cur;
       }
-      if (best.s !== "1" && !(best.d < one * LootMatcher.COUNT_BETTER)) best = { d: one, s: "1" };
+      if (best.s !== "1" && !(best.d < one * LootMatcher.COUNT_BETTER && best.d < LootMatcher.COUNT_FIT_MAX)) best = { d: one, s: "1" };
       if (globalThis.COUNT_DEBUG) globalThis.COUNT_DEBUG.push({ tail: tail.d, one, best });
       votes.set(best.s, (votes.get(best.s) || 0) + 1);
+      reads.push(best);
     }
     let n = 1, v = 0;
     for (const [s, w] of votes) if (w > v) { v = w; n = Number(s); }
-    return n;
+    // Something over the digits (a skill effect) reads as some number: with
+    // more than one look, two must agree on it. And no monster drops a
+    // stack over 200.
+    if (n !== 1 && looks.length > 1 && v < 2) n = 1;
+    // A stack over 50 is odd while grinding: count it only if every look
+    // (three at least) reads that same number, each fitting cleanly; over
+    // 200, never. Otherwise it's one pickup, the odd number noted.
+    if (n > LootMatcher.COUNT_ODD) {
+      const sure = n <= LootMatcher.COUNT_MAX && reads.length >= 3 &&
+        reads.every(r => r.s === String(n) && r.d !== null && r.d < LootMatcher.COUNT_SURE);
+      if (!sure) return { n: 1, doubt: n };
+    }
+    return { n };
   }
   /** How well a text drawn at size k (give or take a column) fits the line's end. */
   fitText(look, text, k) {

@@ -8,7 +8,7 @@ const matcher = new LootMatcher(atlasRenderer(GLYPHS));
 onmessage = ({ data: m }) => {
   if (m.items) { matcher.setItems(m.items); return; }
   try {
-    postMessage({ id: m.id, r: matcher.identify(m.looks, m.known, m.kRef) });
+    postMessage({ id: m.id, r: matcher.identify(m.looks, m.known, m.kRef, m.kSure) });
   } catch (e) {
     postMessage({ id: m.id, error: String(e) });
   }

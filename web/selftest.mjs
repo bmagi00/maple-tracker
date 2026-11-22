@@ -95,6 +95,13 @@ check("feed digit examples present", Object.keys(FEED_SEEDS).length >= 10);
     return M.identify([E.bandLook({ band, bw, bh })])?.count;
   });
   check(`stack sizes from glyph pictures (${counts.join(" ")})`, counts.join(" ") === "1 10 6 23 3");
+  // an odd stack (over 50) counts only when every look, three at least, agrees
+  const lookOf = q => { const r = render(`Tree Branch ${q} earned. (Etc)`), bw = r.w * 2, bh = r.h * 2, band = new Float32Array(bw * bh);
+    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) band[y * bw + x] = r.a[(y >> 1) * r.w + (x >> 1)];
+    return E.bandLook({ band, bw, bh }); };
+  const once = M.identify([lookOf("x448")]), thrice = M.identify([lookOf("x60"), lookOf("x60"), lookOf("x60")]), mixed = M.identify([lookOf("x60"), lookOf("x60"), lookOf("x68")]);
+  check(`odd stacks need every look to agree (x448 once: ${once?.count}, doubt ${once?.countDoubt}; x60 thrice: ${thrice?.count}; x60 x60 x68: ${mixed?.count})`,
+    once?.count === 1 && once.countDoubt === 448 && thrice?.count === 60 && mixed?.count === 1);
 }
 // Shop sales: an inventory rise with no meso pickup message isn't earnings.
 {

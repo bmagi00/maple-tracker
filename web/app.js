@@ -108,9 +108,9 @@ const lootWorker = (() => {
       if (f) data.error ? f.reject(new Error(data.error)) : f.resolve(data.r);
     };
     w.onerror = fail;
-    session.lootAsk = (looks, known, kRef) => new Promise((resolve, reject) => {
+    session.lootAsk = (looks, known, kRef, kSure) => new Promise((resolve, reject) => {
       const id = next++; waiting.set(id, { resolve, reject });
-      w.postMessage({ id, looks: looks.map(l => ({ n: l.n, cols: l.cols })), known, kRef });
+      w.postMessage({ id, looks: looks.map(l => ({ n: l.n, cols: l.cols })), known, kRef, kSure });
     });
     return w;
   } catch { return null; }
@@ -695,7 +695,7 @@ $("download").onclick = () => {
   // picture of the line as read, to check the name against.
   const items = (session.lootLog || []).map(l => ({
     time: l.time, item: l.name && l.count > 1 ? `${l.name} x${l.count}` : l.name, itemResult: l.verdict,
-    itemDetail: `line seen ${l.born.slice(11, 22)}; looks ${l.looks}; fit ${l.cost}; next best ${l.second} (+${l.margin})`,
+    itemDetail: `line seen ${l.born.slice(11, 22)}; looks ${l.looks}; fit ${l.cost}; next best ${l.second} (+${l.margin})${l.countDoubt ? `; stack read as x${l.countDoubt}, not sure: counted 1` : ""}`,
     itemPicture: l.pic,
   }));
   const rows = [...session.log, ...items].sort((p, q) => (p.time < q.time ? -1 : p.time > q.time ? 1 : 0));
