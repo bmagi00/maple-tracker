@@ -12,6 +12,12 @@ const parse = { "65.99%": [null, 65.99], "152.2257.00%": [152225, 7], "1218.629 
   "74.60714.98%": [74607, 4.98], "?5.99%": null, "152.225 9.00%": null };
 for (const [t, want] of Object.entries(parse)) check(`parse ${JSON.stringify(t)}`, JSON.stringify(E.parseHudText(t)) === JSON.stringify(want));
 check("parse meso", E.parseMeso("2.668.039") === 2668039 && E.parseMeso("2 668 039") === 2668039 && E.parseMeso("2.6?8.039") === null);
+check("parse meso: a short group is a hidden digit", E.parseMeso("139 26") === null && E.parseMeso("139 284") === 139284 && E.parseMeso("13926") === 13926);
+{
+  const m = new E.MesoTracker(); m.update(13926); m.update(13926);
+  const d = [m.update(139284), m.update(139284), m.update(139300)];
+  check(`a huge jump that holds starts again, not counted (${d.join(" ")}, gained ${m.gained})`, d[1] === "jump-ignored" && m.gained === 16);
+}
 const r = new E.DigitReader(SEEDS);
 let hits = 0, total = 0;
 for (const [c, list] of Object.entries(SEEDS)) for (const v of list) { total++; if (r.classify(Float32Array.from(v))[0] === c) hits++; }

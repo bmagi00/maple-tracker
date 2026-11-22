@@ -415,7 +415,11 @@ function invert(img, gain) {
 /** '2.668.039' -> 2668039 (commas read as points). */
 export function parseMeso(text) {
   if (!text) return null;
-  const t = text.replace(/\s+/g, "");
+  // Read with gaps between the groups, every group after the first must
+  // have three digits: "139 26" is "139 2?6" with a digit hidden, not 13,926.
+  const sp = text.trim().replace(/\s+/g, " ");
+  if (sp.includes(" ") && !/^\d{1,3}( \d{3})+$/.test(sp)) return null;
+  const t = sp.replace(/ /g, "");
   if (!/^\d{1,3}(\.\d{3})*$/.test(t) && !/^\d{1,10}$/.test(t)) return null;
   return parseInt(t.replace(/\./g, ""), 10);
 }
@@ -952,6 +956,9 @@ export class MesoTracker {
     this.pending = [];
     if (this.last === null) { this.last = v; return "baseline"; }
     const d = v - this.last;
+    // A huge jump that holds is a total misread before (a digit hidden):
+    // start again from the new total rather than count it.
+    if (d > this.BIG) { this.last = v; return "jump-ignored"; }
     if (d > 0) this.gained += d; else this.spent -= d;
     this.last = v;
     return d > 0 ? "gain-confirmed" : "spent";
@@ -1278,6 +1285,7 @@ export class Session {
     if (value !== null && r.sure && ACCEPTED.has(decision)) this.mesoReader.confirm(r.glyphs);
     const fmtN = n => Math.round(n).toLocaleString("en-US");
     if (decision === "spent") this.event(now, "meso", `Spent ${fmtN(this.meso.spent - before.spent)} mesos`);
+    if (decision === "jump-ignored") this.event(now, "meso", `Left out a jump to ${fmtN(value)} mesos (the total before was misread); counting from here`);
     const got = this.meso.gained - before.gained;
     if (got > 0) this.invHeld.push({ at: now, d: got });
     this.settleInv(now);
@@ -1337,10 +1345,12 @@ export class Session {
       fr.lastSearch = now;
       const keep = fr.anchor, img = full();
       if (!img || !fr.locate(img)) fr.anchor = keep;
-      else this.pickups.restart();
+      else { this.pickups.restart(); fr.agreed = 0; }
     }
-    else if (now - (fr.lastCheck || 0) > 3000 && now - this.feedOk < 1000) {
+    else if (now - (fr.lastCheck || 0) > ((fr.agreed || 0) >= 3 ? 60000 : 3000) && now - this.feedOk < 1000) {
       // Every few seconds while lines are showing: is the spacing right?
+      // (every 3 s at first; once a few checks in a row agree, once a minute:
+      // each check reads the whole screen)
       fr.lastCheck = now;
       const img = full();
       if (img && fr.recheck(img)) {
@@ -2043,7 +2053,8 @@ export class FeedReader {
     const got = this.locate(full);
     this.anchor = keep; this.samples = keepS;
     if (!got || !keep) return false;
-    if (Math.abs(got.pitch / keep.pitch - 1) < 0.12) { this.votes = []; return false; }
+    if (Math.abs(got.pitch / keep.pitch - 1) < 0.12) { this.votes = []; this.agreed = (this.agreed || 0) + 1; return false; }
+    this.agreed = 0;
     const v = (this.votes ||= []);
     if (v.length && Math.abs(got.pitch / v[0].pitch - 1) > 0.05) v.length = 0;
     v.push(got);
@@ -2525,9 +2536,12 @@ export class LootMatcher {
     const Sr = this.stretched(S, n);
     let best = null;
     for (let sh = 0; sh < 6; sh++) {
-      const s0 = n0 - n - sh;
+      const s0 = n0 - n - sh, base = s0 * LOOT_ROWS, N = n * LOOT_ROWS;
+      // (stop adding up once it's worse than the best shift: same answer)
+      const lim = best ? best.d * n : Infinity;
       let d = 0;
-      for (let i = 0; i < n * LOOT_ROWS; i++) d += Math.abs(O[s0 * LOOT_ROWS + i] - Sr[i]);
+      for (let i = 0; i < N && d < lim; i += LOOT_ROWS) for (let r = i; r < i + LOOT_ROWS; r++) d += Math.abs(O[base + r] - Sr[r]);
+      if (d >= lim) continue;
       d /= n;
       if (!best || d < best.d) best = { d, k: n / sn, start: s0, type, wide: count !== "x1" };
     }
@@ -2535,7 +2549,16 @@ export class LootMatcher {
   }
   /** How well the line's start fits an EXP or meso message ("You have
    *  gained mesos"), at any scale. */
-  startsLikeOther(look) {
+  /** (each look is checked several times while naming one line: once is
+   *  enough, per size range) */
+  memoOther(look, which, f) {
+    const key = `${which}|${this.kRef || 0}`, m = (this.otherMemo ||= new WeakMap());
+    let e = m.get(look); if (!e) m.set(look, e = {});
+    return key in e ? e[key] : (e[key] = f());
+  }
+  startsLikeOther(look) { return this.memoOther(look, "s", () => this.startsLikeOther1(look)); }
+  endsLikeOther(look) { return this.memoOther(look, "e", () => this.endsLikeOther1(look)); }
+  startsLikeOther1(look) {
     const O = look.cols, n0 = look.n;
     let best = Infinity;
     for (const t of ["You have gained mesos", "You received EXP"]) {
@@ -2544,8 +2567,10 @@ export class LootMatcher {
         if (n + 4 >= n0) break;
         const Sr = this.stretched(S, n);
         for (let sh = 0; sh < 6; sh++) {
+          const lim = best * n, N = n * LOOT_ROWS, base = sh * LOOT_ROWS;
           let d = 0;
-          for (let i = 0; i < n * LOOT_ROWS; i++) d += Math.abs(O[sh * LOOT_ROWS + i] - Sr[i]);
+          for (let i = 0; i < N && d < lim; i += LOOT_ROWS) for (let r = i; r < i + LOOT_ROWS; r++) d += Math.abs(O[base + r] - Sr[r]);
+          if (d >= lim) continue;
           d /= n;
           if (d < best) best = d;
         }
@@ -2554,7 +2579,7 @@ export class LootMatcher {
     return best;
   }
   /** How well the line's end fits an EXP or meso message, at any scale. */
-  endsLikeOther(look) {
+  endsLikeOther1(look) {
     let best = Infinity;
     for (const t of LootMatcher.OTHER_ENDS) {
       const S = this.textLook(t), sn = S.length / LOOT_ROWS, [lo, hi, step] = this.scales();
@@ -2648,7 +2673,9 @@ export class LootMatcher {
     this.kRef = kRef;
     try {
       const r = this.identify1(looks, known, kRef);
-      if (!kRef || (r && r.item)) return r;
+      // (a line that reads as another message at the usual size is one:
+      // looking at every other size for an item would only cost time)
+      if (!kRef || (r && (r.item || r.other))) return r;
       // Not an item line at the usual size. If it reads clearly at another
       // size, the size has changed (or was learned wrong): trust the line.
       this.kRef = null;
@@ -2673,6 +2700,9 @@ export class LootMatcher {
     // left out, as long as most of the looks are item lines.
     const isOther = ([look, hs]) => this.endsLikeOther(look) < hs[0].d || this.startsLikeOther(look) < 1.5;
     const mine = parts.filter(p => !isOther(p));
+    // every look reads as another message: not an item line (naming it
+    // would come to the same, at some cost)
+    if (!mine.length) return { name: "", second: "", cost: 9, margin: 0, item: false, ok: false, other: true, ks: [], sd: 9, type: null, k: null };
     const mixed = mine.length && 2 * mine.length >= parts.length && mine.length < parts.length;
     if (mixed) parts.splice(0, parts.length, ...mine);
     // The kind in brackets ("(Etc)" or "(Use)") can be a near thing on a
