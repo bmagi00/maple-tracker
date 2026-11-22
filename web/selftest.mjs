@@ -16,6 +16,9 @@ check("parse meso: a short group is a hidden digit", E.parseMeso("139 26") === n
 {
   const m = new E.MesoTracker(); m.update(13926); m.update(13926);
   const d = [m.update(139284), m.update(139284), m.update(139300)];
+  const m2 = new E.MesoTracker(); m2.update(94236); m2.update(94236);
+  const d2 = []; for (let i = 0; i < 20; i++) d2.push(m2.update(94));
+  check(`a total read as just its start ("94" after 94 236) is never spending (${d2.at(-1)}, spent ${m2.spent})`, m2.spent === 0 && m2.last === 94236 && m2.update(94250) === "gain" && m2.gained === 14);
   check(`a huge jump that holds starts again, not counted (${d.join(" ")}, gained ${m.gained})`, d[1] === "jump-ignored" && m.gained === 16);
 }
 const r = new E.DigitReader(SEEDS);
@@ -103,6 +106,11 @@ check("feed digit examples present", Object.keys(FEED_SEEDS).length >= 10);
   s.invHeld.push({ at: 64000, d: 800 }); s.settleInv(67500);                            // another
   s.invHeld.push({ at: 90000, d: 25 }); s.mesoLineAt = 91000; s.settleInv(91000);       // message after
   const noFeed = new E.Session(null); noFeed.invHeld.push({ at: 0, d: 500 }); noFeed.settleInv(0);
+  // a rise far beyond the pickups seen: the total was misread before
+  const s3 = new E.Session(null, { feedReader: {} });
+  s3.mesoLineAt = 1000; s3.feedMesoLog = [[1000, 104], [1500, 98]];
+  s3.invHeld.push({ at: 2000, d: 94142 }, { at: 2000, d: 202 }); s3.settleInv(2000);
+  check(`a rise far beyond the pickups seen is left out (counted ${s3.mesoGained})`, s3.mesoGained === 202);
   check(`shop sales left out of mesos (gained ${s.mesoGained}, sold ${s.mesoSold})`,
     waiting && s.mesoGained === 62 && s.mesoSold === 6000 && s.events.filter(e => /no pickup/.test(e.text)).length === 1
     && noFeed.mesoGained === 500);

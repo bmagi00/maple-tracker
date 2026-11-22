@@ -946,6 +946,9 @@ export class MesoTracker {
     return this.pend(v, d > 0 ? "jump" : "drop");
   }
   pend(v, why) {
+    // A total that reads as just the start of the last one ("94" after
+    // "94 236") has its end hidden (by a window, the mouse): never spending.
+    if (why === "drop" && String(this.last).startsWith(String(v))) { this.pending = []; return "wait-drop"; }
     if (this.pending.length && this.pending[this.pending.length - 1] === v) this.pending.push(v);
     else this.pending = [v];
     // A total that suddenly has 2+ fewer (or more) digits is almost always
@@ -1304,6 +1307,16 @@ export class Session {
     for (const h of this.invHeld) {
       const backed = !this.feedReader || this.mesoLineAt >= h.at - Session.INV_BEFORE;
       if (!backed && now - h.at < Session.INV_WAIT) { keep.push(h); continue; }
+      // A rise far beyond the pickups seen around then is the total misread
+      // before (part of it hidden), not mesos picked up: leave it out.
+      if (backed && this.feedReader) {
+        const seen = (this.feedMesoLog || []).filter(([t]) => t >= h.at - Session.INV_BEFORE && t <= now).reduce((a, [, v]) => a + v, 0);
+        if (h.d > 3000 && h.d > 10 * (seen + 100)) {
+          this.mesoOdd = (this.mesoOdd || 0) + h.d;
+          this.event(h.at, "meso", `Left out +${fmtN(h.d)} mesos: far more than the pickups seen then (+${fmtN(seen)}); the total was misread before`);
+          continue;
+        }
+      }
       if (backed) {
         this.mesoGained += h.d; this.mesoFromInv += h.d;
         if (h.d >= 1000) this.event(h.at, "meso", `+${fmtN(h.d)} mesos`);
@@ -1392,6 +1405,8 @@ export class Session {
       if (ev.corrected?.type === "meso" && ev.corrected.value !== null && !wasLeftOut) d -= ev.corrected.value;
       if (!d) continue;
       this.feedSeen = true;
+      // (what the pickup messages said came in, to check the inventory's rises by)
+      if (d > 0) { const L = (this.feedMesoLog ||= []); L.push([now, d]); while (L.length && now - L[0][0] > 60000) L.shift(); }
       if (inv) continue;                 // the inventory total counts it
       this.mesoGained += d; this.mesoFromFeed += d;
       if (d >= 1000) this.event(now, "meso", `+${fmtN(d)} mesos`);
@@ -1442,6 +1457,24 @@ export class Session {
   }
   mapKey() { return this.map ? `${this.map.street}|${this.map.name}` : null; }
   /** Items this session, and ones seen on this map before: likelier. */
+  /** Is this line (named r) the end of a longer line counted just before,
+   *  with its start cut off? Only a line shorter than that one can be. The
+   *  name's word endings ("Tail", "Mander Tail") compete with r's name: if
+   *  one of them fits better, it's that line. -> the counted line, or null. */
+  cutOffEnd(r, looks, t) {
+    const M = this.lootMatcher;
+    if (!M?.ready || !looks.length || !t.width) return null;
+    for (const q of this.lootRecent) {
+      const o = q.ts.find(m => Math.abs(m.born - t.born) < 3000 && m.width);
+      if (q.name === r.name || !o || t.width > o.width - 1) continue;
+      const words = M.shownAs(q.name)[0].split(" "), type = M.typeOf(q.name);
+      if (words.length < 2 || !type) continue;
+      const ends = words.slice(1).map((_, i) => words.slice(i + 1).join(" "));
+      const best = M.bestOf(looks.slice(0, 3).map(l => l.look), [...ends.map(name => ({ id: null, name, type })), { id: r.id, name: r.name, type: r.type }], this.lootScale());
+      if (best && best.item && ends.includes(best.name)) return q;
+    }
+    return null;
+  }
   /** The size item lines are drawn at, once a few clear readings agree. */
   lootScale() {
     const ks = [...(this.lootKs || [])].sort((a, b) => a - b);
@@ -1549,6 +1582,10 @@ export class Session {
           dup.ts.push(t); if (dup.ts.length > 12) dup.ts.shift();
           return "same line as before";
         }
+        // The end of a line just counted, with its start cut off ("Tail x1
+        // earned." of "Duskmander Tail"): a short name can fit it ("Rib").
+        const cut = this.cutOffEnd(r, looks, t);
+        if (cut) { cut.ts.push(t); if (cut.ts.length > 12) cut.ts.shift(); return "cut-off end of a line"; }
         this.lootRecent.push({ ts: [t], name: r.name, qty });
         if (this.lootRecent.length > 30) this.lootRecent.shift();
         // a clear reading teaches the size item lines are drawn at here
@@ -2490,6 +2527,13 @@ export class LootMatcher {
     }
   }
   get ready() { return Object.keys(this.byType).length > 0; }
+  typeOf(name) { for (const [t, m] of Object.entries(this.byType)) if (m.has(name)) return t; return null; }
+  /** The best of a few names only (the full list kept as it was). */
+  bestOf(looks, items, kRef = null) {
+    const keep = this.byType;
+    this.setItems(items);
+    try { return this.identify(looks, null, kRef); } finally { this.byType = keep; }
+  }
   /** How the game writes a name: one wider than about 93 pixels is cut
    *  short with "..." ("Dark Stone Golem Rubble" -> "Dark Stone Gol...",
    *  "Blue Sauna Robe" -> "Blue Sauna Ro..."). Near the limit, try both. */
