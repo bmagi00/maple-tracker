@@ -43,6 +43,7 @@ const EXTRA_ITEMS = [
   ["Pumpkin Pie", "Use"], ["Roasted Turkey", "Use"],
   // quest item ("No Questions Asked")
   ["Alston's Ledger Page", "Etc"],
+  ["Cranberry Sauce", "Use"],
 ];
 function useItems(list) {
   const items = list.map(([id, name, t]) => ({ id, name, type: LOOT_TYPES[t] })), have = new Set(items.map(it => it.name));

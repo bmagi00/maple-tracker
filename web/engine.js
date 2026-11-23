@@ -1534,6 +1534,16 @@ export class Session {
       } else {
         r = this.lootMatcher?.ready && looks.length ? this.lootMatcher.identify(looks.slice(0, 3).map(l => l.look), this.likelyLoot(), this.lootScale(), this.lootKs.length >= 3) : null;
       }
+      // A name new to this session and map that fits poorly and only just
+      // beats a look-alike you keep getting here ("Cold Eye Tail" over
+      // "Curse Eye Tail", its C covered): it's the familiar one.
+      if (r?.item && r.ok && r.second && r.cost > 0.5 && r.margin < 0.15) {
+        const likely = this.likelyLoot();
+        if (!likely.has(r.name) && likely.has(r.second) && nameLikeness(r.name, r.second) >= 0.5) {
+          const type = this.lootMatcher?.typeOf(r.second);
+          if (type) r = { ...r, name: r.second, second: r.name, type, id: this.lootMatcher.byType[type].get(r.second) ?? null, cost: r.cost + r.margin, familiar: true };
+        }
+      }
       if (globalThis.LOOT_DEBUG) globalThis.LOOT_DEBUG.push({ now, looks, r, t: p.t });
       if ((this.lootTrail ||= []).length > 200) this.lootTrail.shift();
       this.lootTrail.push([Math.round((p.t.born - (this.startedAt || 0)) / 100) / 10, r ? `${r.item ? (r.ok ? r.name : "?") : "-"} ${r.cost.toFixed(2)} k${r.ks.join("/")}` : "none"]);
