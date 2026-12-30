@@ -562,13 +562,14 @@ const OV_SIZE = "mt.overlay.size";
 async function popOut() {
   if (pip) { pip.focus?.(); return; }
   if (!("documentPictureInPicture" in window)) return popOutVideo();
-  pip = await window.documentPictureInPicture.requestWindow(store.get(OV_SIZE, { width: 210, height: 80 }));
+  try { pip = await window.documentPictureInPicture.requestWindow(store.get(OV_SIZE, { width: 210, height: 80 })); }
+  catch { return popOutVideo(); }
   const doc = pip.document;
-  for (const sheet of document.styleSheets) {
+  for (const sheet of document.styleSheets) try {
     // (the fonts' addresses are relative to the style sheet)
     const css = [...sheet.cssRules].map(r => r.cssText).join("\n").replace(/url\("?(fonts\/[^")]+)"?\)/g, (_, u) => `url("${new URL(u, location.href)}")`);
     doc.head.append(Object.assign(doc.createElement("style"), { textContent: css }));
-  }
+  } catch { /* another site's (a browser extension's): not ours to read, nor needed */ }
   if (document.documentElement.dataset.theme) doc.documentElement.dataset.theme = document.documentElement.dataset.theme;
   doc.title = "Maple Tracker"; doc.body.className = "pip";
   doc.body.append($("mini").content.cloneNode(true));
