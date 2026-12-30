@@ -12,26 +12,29 @@ import { even } from "./image.js?v=__VERSION__";
 export { expToNext, DigitReader, MapMatcher };
 export { LOOT_TYPES } from "./feed.js?v=__VERSION__";
 
+/** The page's background, by night and by day (--ground in style.css). */
+export const PAGE = [[30, 44, 50], [233, 241, 239]];
 /** Is the shared picture this tracker's own page? (Sharing the screen the
- *  browser is on, instead of the one with the game.) The page is mostly two
- *  slate colours that game maps don't cover so evenly. */
-export function looksLikeTracker(img) {
-  // (generous: Mac screen capture shifts colours a little)
-  const { w, h, data } = img, near = (r, g, b, R, G, B) => Math.abs(r - R) <= 14 && Math.abs(g - G) <= 14 && Math.abs(b - B) <= 16;
-  let n = 0, hit = 0;
+ *  browser is on, instead of the one with the game.) Its background covers
+ *  much of the picture, in a tint that maps, desktops and plain grey windows
+ *  don't have so evenly. */
+export function looksLikeTracker({ w, h, data }) {
+  const hit = [0, 0];
+  let n = 0;
   for (let y = 0; y < h; y += 6) for (let x = 0; x < w; x += 6) {
     const i = (y * w + x) * 4, r = data[i], g = data[i + 1], b = data[i + 2];
     n++;
-    if (near(r, g, b, 31, 38, 50) || near(r, g, b, 42, 51, 66) || near(r, g, b, 35, 43, 56)) hit++;
+    // (some room: screen capture shifts colours a little, on a Mac most)
+    PAGE.forEach(([R, G, B], k) => { if (Math.abs(g - G) <= 9 && Math.abs(g - r - (G - R)) <= 5 && Math.abs(g - b - (G - B)) <= 5) hit[k]++; });
   }
-  return n > 0 && hit / n > 0.35;
+  return n > 0 && Math.max(...hit) / n > 0.35;
 }
 
 /** Plain-language reason the EXP numbers weren't found, for the page. */
 export function explainMiss(tiles) {
-  if (!tiles) return "Can't see the game's bottom bar (LV. and EXP) in the shared window. Is it visible and big enough?";
-  if (tiles[3] < 10) return `The game looks small (level tiles ${tiles[3]}px tall). Make the stream fullscreen or bigger.`;
-  return "Found the level tiles, but can't read the EXP numbers next to them yet. A bigger, sharper picture helps.";
+  if (!tiles) return "Can't find the game's bottom bar (LV. and EXP) in the shared window. Is it in view, and big enough?";
+  if (tiles[3] < 10) return "The game looks too small to read. Make the stream bigger or full screen.";
+  return "Found your level, but can't read the EXP numbers next to it yet. A bigger, sharper picture helps.";
 }
 
 const fmtN = n => Math.round(n).toLocaleString("en-US");
@@ -42,6 +45,7 @@ const same = (a, b) => { if (!a || a.length !== b.length) return false; for (let
  *  {w, h, get(box)}: its size, and [x, y, w, h] of it as {w, h, data}. */
 export class Session {
   static RATE_START = 15;     // seconds before the first per-hour estimate
+  static HOLD = 10;           // seconds without a reading before the clock stops
   static LOOT_LOG = 300;      // item lines kept for troubleshooting (oldest dropped)
   static INV_WAIT = 3000;     // how long a rise of the inventory total waits for its pickup message
   static INV_BEFORE = 8000;   // a message this long before the rise backs it too
@@ -76,7 +80,7 @@ export class Session {
     // Items picked up this session: name -> {name, id, type, count}
     this.loot = new Map(); this.itemsSeen = 0; this.lootLog = []; this.lootWaiting = [];
     this.mapsVisited = new Set(this.map ? [this.map.name] : []);
-    this.elapsedBanked = 0; this.startedAt = this.running ? Date.now() : null;
+    this.elapsedBanked = 0; this.startedAt = this.seenAt = null;
     if (this.running) { this.startedWall = Date.now(); this.event(this.startedWall, "start", "Started a new session"); this.feed.restart(this.startedWall); }
   }
   start(now = Date.now()) {
@@ -86,15 +90,42 @@ export class Session {
     this.exp.last = null; this.exp.pending = [];
     this.meso.last = null; this.meso.pending = [];
     this.pct.last = null; this.pct.pending = []; this.pct.undo = null;
-    this.running = true; this.startedAt = now; this.lastOk = now; this.seeking = now;
+    this.running = true; this.lastOk = now; this.seeking = now;
     this.feed.restart(now);
   }
   stop(now = Date.now()) {
     if (!this.running) return;
     this.event(now, "pause", "Paused");
-    this.elapsedBanked += (now - this.startedAt) / 1000; this.startedAt = null; this.running = false;
+    this.elapsedBanked = this.elapsed(now); this.startedAt = this.seenAt = null; this.running = false;
   }
-  elapsed(now = Date.now()) { return this.elapsedBanked + (this.startedAt ? (now - this.startedAt) / 1000 : 0); }
+
+  // ----------------------------------------------------------- the clock
+  // It starts with the first reading, not while the game is still being
+  // looked for, and stops when nothing could be read for a while (the stream
+  // closed, the game minimized): a tracker left on mustn't spoil the rates.
+
+  /** Seconds played. */
+  elapsed(now = Date.now()) {
+    if (this.startedAt === null) return this.elapsedBanked;
+    const end = this.mode === null ? now : Math.min(now, this.seenAt + Session.HOLD * 1000);     // (no EXP number to go by: just run)
+    return this.elapsedBanked + Math.max(0, end - this.startedAt) / 1000;
+  }
+  /** Is the clock waiting for the game? */
+  held(now = Date.now()) { return this.running && (this.startedAt === null || (this.mode !== null && now - this.seenAt > Session.HOLD * 1000)); }
+  /** What the EXP number has added up to, as an amount or in %. */
+  progress() { return this.mode === "pct" ? this.pct.pctGained : this.exp.gained; }
+  /** Something of the game was read; sure: an EXP reading to rely on, that
+   *  added `gain`. Back after the clock had stopped, the time away counts if
+   *  EXP came in then at anything like the pace before. */
+  seen(now, sure, gain = 0) {
+    if (this.startedAt === null) { if (!sure) return; this.startedAt = now; }
+    else if (this.held(now)) {
+      if (!sure) return;
+      const away = now - this.seenAt - Session.HOLD * 1000, el = this.elapsed(now), pace = el > 0 ? (this.progress() - gain) / el : 0;
+      if (!(gain > 0 && gain / (away / 1000) >= 0.25 * pace)) this.startedAt += away;
+    }
+    this.seenAt = now;
+  }
   setLevel(level) {
     this.startLevel = level; this.pct.setLevel(level);
     if (this.levelStart === null || this.mode === "pct") this.levelStart = this.pct.startLevel;
@@ -202,7 +233,7 @@ export class Session {
    *  hasn't for a while. */
   findBar(now, get, W, H) {
     const found = this.hud.spot || this.oldHud, lost = now - this.lastOk > 6000;
-    if (found && lost && !this.lostAnnounced) { this.lostAnnounced = true; this.seeking = now; this.event(now, "lost", "Can't see the EXP numbers; looking for the HUD"); }
+    if (found && lost && !this.lostAnnounced) { this.lostAnnounced = true; this.seeking = now; this.event(now, "lost", "Lost sight of the EXP bar, looking for it"); }
     if (this.hud.spot && !lost) return;
     if (!found) this.status = "searching";
     // (with the backup reader at work, only now and then)
@@ -222,7 +253,7 @@ export class Session {
   /** Milliseconds to spend looking for things per picture: more at first. */
   pace(now) { return now - this.seeking < 5000 ? 25 : 10; }
   foundBar(now) {
-    this.event(now, "hud", this.hadHud ? "Found the HUD again" : "Found the HUD");
+    this.event(now, "hud", this.hadHud ? "Found the EXP bar again" : "Found the EXP bar");
     this.hadHud = true; this.lostAnnounced = false; this.miss = null; this.selfShare = false; this.status = "tracking"; this.lastOk = now;
   }
   /** Keep a reading for the readings file (not the same thing twice a second). */
@@ -254,7 +285,8 @@ export class Session {
       if (this.lostAnnounced) this.foundBar(now);
       this.lastOk = now; this.status = "tracking";
     }
-    const lostBefore = this.lost, before = this.exp.gained, decision = this.track(parsed);
+    const lostBefore = this.lost, before = this.exp.gained, had = this.progress(), decision = this.track(parsed);
+    if (parsed) this.seen(now, ACCEPTED.has(decision), this.progress() - had);
     if (this.exp.gained > before || decision === "gain") this.expAt = now;
     this.noteDecision(now, decision, lostBefore);
     const el = this.elapsed(now), g = this.gained();
@@ -291,6 +323,7 @@ export class Session {
     const events = this.feed.look(now, get, W, H, bar, now - this.expAt < 1500, this.pace(now));
     if (!had && this.feed.spot) this.event(now, "hud", "Found the pickup messages");
     if (this.feed.showing.some(o => o.type === "meso")) this.mesoLineAt = now;
+    if (this.feed.showing.length) this.seen(now, this.startedAt === null && !!events?.length);     // (a pickup starts the clock too)
     for (const ev of events || []) {
       if (ev.type === "meso" || ev.corrected?.type === "meso") this.addMesos(now, ev);
       if (ev.type === "item" && this.lootOn) this.lootWaiting.push({ ev, at: now });
@@ -456,7 +489,7 @@ export class Session {
     if (req && pct !== null && rate > 0) eta = (100 - pct) / 100 * req / rate * 3600;
     else if (pct !== null && pctHr > 0) eta = (100 - pct) / pctHr * 3600;
     return {
-      running: !!this.running, status: this.status, elapsed: el, mode: this.mode, stale: this.running && now - this.lastOk > 15000,
+      running: !!this.running, status: this.status, elapsed: el, held: this.held(now), mode: this.mode, stale: this.running && now - this.lastOk > Session.HOLD * 1000,
       exp: g, expHr, nowHr, pctHr, level, pct, eta, needsLevel: this.mode === "pct" && !this.pct.startLevel, levels: this.levels, lost: this.lost,
       mesos: this.mesos, mesoHr, mesoTotal: this.meso.last, mesoSpent: this.meso.spent, mesoSold: this.mesoSold,
       mesoVisible: !!this.mesoBox && now - this.mesoReadAt < 6000, feedActive: !!this.feed.spot && now - this.feed.seenAt < 60000,

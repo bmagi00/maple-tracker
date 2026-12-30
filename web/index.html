@@ -4,175 +4,211 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Maple Tracker</title>
-<meta name="description" content="EXP and mesos per hour for MapleStory Classic, read from a shared window. Runs in your browser; nothing is uploaded.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Baloo+2:wght@600;800&display=swap" rel="stylesheet">
+<meta name="description" content="EXP, mesos and loot per hour for MapleStory Classic, read from a shared window. Runs in your browser; nothing is uploaded.">
+<meta name="color-scheme" content="dark light">
+<link rel="preload" href="fonts/rounded-800.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/rounded-500.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="icon-192.png" sizes="192x192">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css?v=__VERSION__">
+<script>
+  // The chosen look, before anything is drawn (none chosen: the system's).
+  try { const t = JSON.parse(localStorage.getItem("mt.theme")); if (t) document.documentElement.dataset.theme = t; } catch { /* the system's, then */ }
+</script>
 </head>
-<body class="idle">
-<main class="page">
-  <header class="top">
-    <h1 class="mark"><span class="leaf" aria-hidden="true"></span>Maple Tracker</h1>
-    <div class="top-actions">
-      <span class="tip-wrap">
-        <button id="popout" class="btn ghost pip-btn" type="button" aria-describedby="popout-tip" hidden>
-          <svg viewBox="0 0 20 16" width="18" height="14" aria-hidden="true"><rect x="1" y="1" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="10" y="8" width="7" height="5" rx="1" fill="currentColor"/></svg>
-          Picture-in-Picture
-        </button>
-        <span id="popout-tip" class="tip" role="tooltip">Float EXP/hr and mesos/hr over your game.</span>
-      </span>
-      <button id="stop" class="btn ghost" type="button" hidden>Stop sharing</button>
+<body data-state="start">
+
+<svg hidden>
+  <symbol id="i-pause" viewBox="0 0 20 20"><rect x="4" y="3" width="4" height="14" rx="1.5"/><rect x="12" y="3" width="4" height="14" rx="1.5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 20 20"><path d="M5 4.5a1.5 1.5 0 0 1 2.3-1.27l8.4 5.5a1.5 1.5 0 0 1 0 2.54l-8.4 5.5A1.5 1.5 0 0 1 5 15.5z"/></symbol>
+  <symbol id="i-new" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-pop" viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="9.5" y="9" width="6" height="5" rx="1.2"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 20 20"><rect x="4" y="4" width="12" height="12" rx="2.5"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.7"/><path d="M10 2v1.5M10 16.5V18M2 10h1.5M16.5 10H18M4.3 4.3l1.1 1.1M14.6 14.6l1.1 1.1M4.3 15.7l1.1-1.1M14.6 5.4l1.1-1.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 20 20"><path d="M8.3 2.5a7.8 7.8 0 1 0 9.2 9.2A6.5 6.5 0 0 1 8.3 2.5z"/></symbol>
+</svg>
+
+<header class="bar">
+  <a class="brand" href="./" aria-label="Maple Tracker"><img src="icon-192.png" alt="" width="40" height="40"><span>Maple Tracker</span></a>
+  <p class="session"><span id="dot" class="dot" aria-hidden="true"></span><span id="clock" class="clock">0:00:00</span> <span id="status" class="status" role="status"></span></p>
+  <div class="controls">
+    <button id="toggle" class="btn" type="button"><svg aria-hidden="true"><use href="#i-pause"/></svg><span>Pause</span></button>
+    <button id="reset" class="btn" type="button"><svg aria-hidden="true"><use href="#i-new"/></svg><span>New session</span></button>
+    <button id="popout" class="btn" type="button" title="A small window with your numbers that stays on top of the game"><svg aria-hidden="true"><use href="#i-pop"/></svg><span>Pop out</span></button>
+    <button id="stop" class="btn" type="button" aria-label="Stop sharing"><svg aria-hidden="true"><use href="#i-stop"/></svg><span>Stop<span class="wide"> sharing</span></span></button>
+  </div>
+  <button id="theme" class="btn round" type="button" aria-label="Switch between light and dark"><svg aria-hidden="true"><use href="#i-sun"/></svg></button>
+</header>
+
+<p id="notice" class="notice" role="alert" hidden><span id="notice-text"></span> <button id="notice-see" class="link" type="button">See what it sees</button></p>
+
+<main>
+
+  <!-- Before anything is shared -->
+  <section class="start" aria-labelledby="start-title">
+    <div class="start-words">
+      <h1 id="start-title">Your EXP and mesos per hour, while you play</h1>
+      <p id="start-text">Share the window that shows MapleStory. This page reads the numbers on it and keeps count: EXP, mesos, loot, and how long until you level.</p>
       <button id="share" class="btn primary" type="button">Share game window</button>
+      <p class="fine">Your browser asks which window to share. There's nothing to install, and the picture never leaves your computer.</p>
     </div>
-  </header>
-
-  <div id="ov-fallback" class="ov-fallback" hidden>
-    <p>Firefox: point at the numbers on the left and click the small pop-out button that appears on them.</p>
-  </div>
-
-  <div class="layout">
-    <div class="live">
-      <section class="hud" aria-label="Level, EXP and session">
-        <div class="hud-main">
-          <div class="lv"><span class="lv-label">LV.</span><span id="lv-tiles" class="tiles"><span class="tile">?</span></span></div>
-          <div class="gauge-wrap">
-            <div class="gauge-row"><span class="gauge-name">EXP.</span><span id="pct" class="gauge-pct">waiting for the HUD</span></div>
-            <div class="gauge" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="EXP to next level" id="gauge-bar"><div id="gauge-fill" class="gauge-fill"></div></div>
-            <p id="eta" class="eta">Share the window that shows the game, and keep its bottom bar visible.</p>
-          </div>
-        </div>
-        <div class="strip">
-          <p class="clock"><span id="dot" class="dot" aria-hidden="true"></span><span id="clock">0:00:00</span></p>
-          <p id="status" class="status" aria-live="polite">Not tracking</p>
-          <p id="events" class="events"></p>
-          <div class="controls">
-            <button id="toggle" class="btn small" type="button" disabled>Pause</button>
-            <button id="reset" class="btn ghost small" type="button">Reset</button>
-          </div>
-        </div>
-      </section>
-
-      <div id="prompt" class="prompt" hidden>
-        <form id="prompt-form">
-          <label id="prompt-label" for="prompt-input"></label>
-          <div class="prompt-row">
-            <input id="prompt-input" inputmode="numeric" autocomplete="off" required>
-            <button class="btn primary" type="submit" id="prompt-save">Save</button>
-            <button class="btn ghost" type="button" id="prompt-cancel">Not now</button>
-          </div>
-          <p id="prompt-error" class="prompt-error" role="alert"></p>
-        </form>
+    <figure class="scene" aria-label="Where the tracker reads: EXP from the bar at the bottom of the game, mesos and items from the messages at the bottom right.">
+      <div class="game" aria-hidden="true">
+        <svg class="view" viewBox="0 0 560 350" preserveAspectRatio="xMidYMid slice">
+          <rect class="sky" width="560" height="350"/>
+          <circle class="moon" cx="452" cy="66" r="26"/>
+          <path class="far" d="M0 206c60-46 118-44 172-12s96 30 150-8 122-52 238-6v170H0z"/>
+          <path class="near" d="M0 252c88-34 150-26 214-4s126 26 192 2 104-26 154-14v114H0z"/>
+          <g class="hut"><path class="wall" d="M118 262v-34h52v34z"/><path class="cap" d="M100 232c-4-34 18-58 45-58s50 22 44 58c-28 8-62 8-89 0z"/><path class="door" d="M136 262v-14a8 8 0 0 1 16 0v14z"/><circle class="spot" cx="128" cy="208" r="7"/><circle class="spot" cx="158" cy="198" r="9"/></g>
+          <path class="ground" d="M0 262h560v88H0z"/>
+        </svg>
+        <ul class="says" data-reads="Mesos and items"><li>You received EXP (+82)</li><li>Leaf x1 earned. (Etc)</li><li>You have gained mesos (+47)</li></ul>
+        <div class="hudbar"><span class="read" data-reads="EXP"><b>LV.</b><i class="t">5</i><i class="t">5</i><span class="g"><i></i></span><span class="n">492,680[53.17%]</span></span></div>
       </div>
+      <figcaption>The tracker reads these two spots. Keep them in view and it does the rest.</figcaption>
+    </figure>
+    <p class="caution"><strong>Use a second device, not the PC you play on.</strong> Nexon's rules can treat screen-reading programs on the gaming PC as unauthorized third-party tools. On the second device, share the Discord, YouTube or Twitch window that shows your game.</p>
+  </section>
 
-      <section class="setup" aria-labelledby="setup-title">
-        <h2 id="setup-title">Get set up</h2>
-        <ol class="steps">
-          <li><span><strong>Share the window that shows the game.</strong> On this second computer, that's your Discord, YouTube or Twitch stream.</span></li>
-          <li><span><strong>Keep the game's bottom bar in view.</strong> The tracker finds LV and EXP by itself; rates start 15 seconds later.</span></li>
-          <li><span><strong>Mesos count by themselves</strong> from the pickup messages in the bottom right. Open your Item Inventory too (anywhere on screen) for an exact total.</span></li>
-        </ol>
-        <button id="share-2" class="btn primary" type="button">Share game window</button>
-        <p class="caution"><strong>Use this on a second device, not the PC you play on.</strong> Nexon's rules can treat screen-reading programs on the gaming PC as unauthorized third-party tools.</p>
-      </section>
-
-      <section class="rates" aria-label="Rates">
-        <div class="rate exp">
-          <h2>EXP per hour</h2>
-          <p class="big" id="exp-hr">–</p>
-          <p class="sub" id="exp-now">&nbsp;</p>
-          <svg id="spark-exp" class="spark" viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true"></svg>
-          <p class="sub" id="exp-total">&nbsp;</p>
-        </div>
-        <div class="rate meso">
-          <h2><span class="coin" aria-hidden="true"></span>Mesos per hour</h2>
-          <p class="big" id="meso-hr">–</p>
-          <p class="sub" id="meso-now">&nbsp;</p>
-          <svg id="spark-meso" class="spark" viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true"></svg>
-          <p class="sub" id="meso-total">Pick up some mesos, or open your Item Inventory for your total.</p>
-        </div>
-      </section>
-
-      <section class="win loot" id="loot" aria-labelledby="loot-title">
-        <div class="win-bar">
-          <h2 id="loot-title">Loot</h2>
-          <p id="loot-count" class="totals"></p>
-          <label class="switch"><input type="checkbox" id="loot-on"> Track items</label>
-        </div>
-        <div class="win-body">
-          <p id="loot-off" class="empty">Item tracking is off. Turn it on to list the items you pick up.</p>
-          <ul id="loot-list" class="loot-list"></ul>
-          <p id="loot-empty" class="empty">Items you pick up show here, named from the pickup messages. Keep the minimap open to see which map they came from.</p>
-          <p class="credit">Item names and icons from <a href="https://maplestory.io" target="_blank" rel="noopener">maplestory.io</a>.</p>
-        </div>
-      </section>
+  <!-- Shared, but the numbers aren't found yet -->
+  <section class="finding" aria-labelledby="finding-title">
+    <div>
+      <h1 id="finding-title">Looking for your game</h1>
+      <ul class="checks">
+        <li id="ck-picture"><strong>Picture</strong> <span>waiting for the first one</span></li>
+        <li id="ck-bar"><strong>EXP bar</strong> <span>keep the bottom of the game in view</span></li>
+        <li id="ck-feed"><strong>Pickup messages</strong> <span>show up with your first kill or pickup</span></li>
+      </ul>
     </div>
+    <figure id="preview" class="preview" hidden><canvas id="preview-pic" width="560" height="315"></canvas><figcaption>This is what you're sharing. If it isn't the game, press Stop sharing and pick another window.</figcaption></figure>
+  </section>
 
-    <aside class="win log" aria-labelledby="log-title">
-      <h2 id="log-title" class="win-bar">Session log</h2>
-      <div class="win-body">
-        <ol id="log-list" class="log-list" aria-live="polite"></ol>
-        <p id="log-empty" class="empty">Level-ups, deaths, every 10% of a level and big meso pickups show up here as they happen.</p>
-      </div>
-    </aside>
-  </div>
+  <!-- After Stop sharing -->
+  <section class="done" aria-labelledby="done-title">
+    <h1 id="done-title">Session saved</h1>
+    <p id="done-text"></p>
+    <div class="row"><button id="share-again" class="btn primary" type="button">Keep going</button><button id="done-new" class="btn big" type="button">Start a new session</button></div>
+  </section>
 
-  <section class="win sessions" aria-labelledby="sessions-title">
-    <div class="win-bar">
-      <h2 id="sessions-title">Your sessions</h2>
-      <p id="totals" class="totals"></p>
+  <!-- The numbers -->
+  <section class="rates" aria-label="Per hour">
+    <div class="rate exp">
+      <p class="amount"><span id="exp-hr" class="num">–</span> <span class="unit">EXP/hr</span></p>
+      <div class="spark" title="Your pace over this session"><svg id="spark-exp" viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+      <p class="so-far"><span id="exp-total"></span><span id="exp-now"></span></p>
     </div>
-    <div class="win-body">
-      <div class="table-wrap">
-        <table id="sessions-table">
-          <thead><tr><th scope="col">Day</th><th scope="col">Played</th><th scope="col">Level</th><th scope="col" class="num">EXP</th><th scope="col" class="num">EXP/hr</th><th scope="col" class="num">Mesos</th><th scope="col" class="num">Mesos/hr</th><th scope="col" class="num">Items</th><th scope="col"><span class="sr">Delete</span></th></tr></thead>
-          <tbody id="sessions-body"></tbody>
-        </table>
-      </div>
-      <p id="sessions-empty" class="empty">Each session saves here by itself once you've tracked for 30 seconds. Reset starts a new one.</p>
-      <div class="sessions-actions">
-        <button id="sessions-csv" class="btn ghost small" type="button">Download sessions (CSV)</button>
-        <button id="sessions-clear" class="btn ghost small" type="button">Clear history</button>
-      </div>
+    <div class="rate meso">
+      <p class="amount"><span id="meso-hr" class="num">–</span> <span class="unit">mesos/hr</span></p>
+      <div class="spark" title="Your pace over this session"><svg id="spark-meso" viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+      <p class="so-far"><span id="meso-total"></span><span id="meso-bag"></span><span id="meso-out"></span></p>
     </div>
   </section>
 
-  <details class="trouble" id="trouble">
-    <summary>Troubleshooting</summary>
-    <div class="trouble-body">
-      <h3>What it sees</h3>
-      <div class="sees-grid">
-        <figure><canvas id="see-exp" width="300" height="48"></canvas><figcaption id="see-exp-text">EXP: –</figcaption></figure>
-        <figure><canvas id="see-meso" width="300" height="48"></canvas><figcaption id="see-meso-text">Mesos: –</figcaption></figure>
-        <figure class="wide"><canvas id="see-feed" width="300" height="140"></canvas><figcaption id="see-feed-text">Pickup messages: –</figcaption></figure>
+  <section class="level" aria-label="Level">
+    <div class="level-top">
+      <p class="lv"><span class="sr">Level </span><span id="lv-tiles" class="tiles"><span class="tile">?</span></span></p>
+      <p class="eta"><strong id="eta"></strong> <span id="togo"></span></p>
+      <button id="set-level" class="link" type="button" hidden>Set my level</button>
+    </div>
+    <div id="gauge" class="gauge" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="EXP to the next level"><i id="g-now"></i><i id="g-got"></i><i id="g-hour"></i></div>
+    <p class="gauge-notes"><strong id="g-at"></strong><span id="g-up" class="key got"></span><span id="g-next" class="key hour"></span></p>
+  </section>
+
+  <form id="prompt" class="prompt" hidden>
+    <label id="prompt-label" for="prompt-input"></label>
+    <div class="row">
+      <input id="prompt-input" inputmode="numeric" autocomplete="off" required>
+      <button class="btn primary" type="submit">Save</button>
+      <button id="prompt-cancel" class="btn" type="button">Not now</button>
+    </div>
+    <p id="prompt-error" class="prompt-error" role="alert"></p>
+  </form>
+
+  <div class="more">
+    <section class="loot" aria-labelledby="loot-title">
+      <div class="head">
+        <h2 id="loot-title">Loot</h2>
+        <p id="loot-count"></p>
+        <label class="switch"><input type="checkbox" role="switch" id="loot-on"><span aria-hidden="true"></span>Track items</label>
       </div>
-      <div class="tools">
-        <button id="set-level" class="btn ghost small" type="button">Set my level</button>
-        <button id="refind" class="btn ghost small" type="button">Find the HUD again</button>
-        <button id="download" class="btn ghost small" type="button">Download reading log</button>
-        <button id="snapshot" class="btn ghost small" type="button">Save what it sees (picture, in 5 s)</button>
-        <label class="btn ghost small file">Test with a video file<input id="file" type="file" accept="video/*" hidden></label>
+      <p id="loot-empty" class="empty"></p>
+      <ul id="loot-list" class="items"></ul>
+    </section>
+    <section class="log" aria-labelledby="log-title">
+      <div class="head"><h2 id="log-title">What happened</h2></div>
+      <p id="log-empty" class="empty">Level-ups, deaths, every 10% of a level and big meso pickups show up here.</p>
+      <ol id="log-list"></ol>
+      <button id="log-more" class="link" type="button" hidden></button>
+    </section>
+  </div>
+
+  <section class="past" aria-labelledby="past-title" hidden>
+    <div class="head"><h2 id="past-title">Past sessions</h2><p id="totals"></p></div>
+    <table id="sessions-table">
+      <thead><tr><th scope="col">When</th><th scope="col">Played</th><th scope="col">Level</th><th scope="col">EXP/hr</th><th scope="col">Mesos/hr</th><th scope="col">Items</th></tr></thead>
+      <tbody id="sessions-body"></tbody>
+    </table>
+    <div class="row">
+      <button id="sessions-more" class="link" type="button" hidden></button>
+      <button id="sessions-csv" class="link" type="button">Download as a spreadsheet (CSV)</button>
+      <button id="sessions-clear" class="link" type="button">Clear history</button>
+    </div>
+  </section>
+
+  <details class="help" id="trouble">
+    <summary>Something not right?</summary>
+    <div class="help-body">
+      <div class="sees">
+        <h2>What the tracker sees</h2>
+        <p class="unshared">Nothing is shared right now. Once it is, the parts it reads show up here.</p>
+        <figure><canvas id="see-exp" width="600" height="84"></canvas><figcaption id="see-exp-text">EXP: –</figcaption></figure>
+        <figure><canvas id="see-feed" width="600" height="250"></canvas><figcaption id="see-feed-text">Pickup messages: –</figcaption></figure>
+        <figure><canvas id="see-meso" width="600" height="60"></canvas><figcaption id="see-meso-text">Meso total: –</figcaption></figure>
+      </div>
+      <div class="fixes">
+        <h2>Things to try</h2>
+        <ul>
+          <li>Keep the game's bottom bar and the bottom-right corner in view, with nothing on top of them.</li>
+          <li>A bigger, sharper picture reads better: make the stream full screen.</li>
+          <li>Share the game or stream window itself. A browser tab or this page won't work.</li>
+          <li>Open your Item Inventory in the game to show your meso total here too.</li>
+        </ul>
+        <div class="row wrap">
+          <button id="refind" class="btn small" type="button">Look for the game again</button>
+          <button id="set-level-2" class="btn small" type="button">Set my level</button>
+        </div>
+        <h2>Reporting a wrong number</h2>
+        <p>These two files show what was read and how. They only go where you send them.</p>
+        <div class="row wrap">
+          <button id="download" class="btn small" type="button">Download the reading log</button>
+          <button id="snapshot" class="btn small" type="button">Save a picture (in 5 s)</button>
+          <label class="btn small file">Try a video file<input id="file" type="file" accept="video/*"></label>
+        </div>
       </div>
     </div>
   </details>
-
-  <footer class="foot">
-    <p>Everything runs in this tab. The picture and the readings never leave your computer. Use it on a second device, not the PC you play on.</p>
-    <p class="version">Version __VERSION__</p>
-  </footer>
 </main>
+
+<footer>
+  <p>Everything runs in this tab. The picture and the readings never leave your computer.</p>
+  <p>Item names and icons from <a href="https://maplestory.io" target="_blank" rel="noopener">maplestory.io</a>. A fan project, not affiliated with Nexon. <span class="version">Version __VERSION__</span></p>
+</footer>
+
+<p id="toast" class="toast" role="status" hidden></p>
 
 <!-- Not display:none: some browsers (Firefox, Safari) stop updating hidden videos. -->
 <video id="video" class="offscreen" muted playsinline aria-hidden="true"></video>
 <canvas id="work" hidden></canvas>
+<div id="ov-fallback" class="ov-fallback" hidden><p>Point at the numbers and click the small pop-out button that appears on them.</p></div>
 
+<!-- The pop-out window -->
 <template id="mini">
   <div class="ov">
     <p class="ov-num exp"><span data-k="exphr">–</span><small>EXP/hr</small></p>
     <p class="ov-num meso"><span data-k="mesohr">–</span><small>mesos/hr</small></p>
+    <p class="ov-note" data-k="note" hidden></p>
+    <div class="ov-ctl"><button type="button" data-k="toggle">Pause</button><button type="button" data-k="stop">Stop</button></div>
   </div>
 </template>
 

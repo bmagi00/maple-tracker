@@ -3,7 +3,8 @@
 // The big one draws a make-believe game (scenery, bottom bar, pickup
 // messages coming in and fading) at several window sizes, plays it to the
 // engine picture by picture, and checks that everything was counted.
-import { Session } from "./engine.js";
+import fs from "node:fs";
+import { Session, looksLikeTracker, PAGE } from "./engine.js";
 import * as T from "./trackers.js?v=__VERSION__";
 import { DigitReader, parseHudText, parseMeso, mesoFields } from "./digits.js?v=__VERSION__";
 import { layout, NC } from "./pixels.js?v=__VERSION__";
@@ -33,6 +34,13 @@ check("parse meso: a short group is a hidden digit", parseMeso("139 26") === nul
 check("long names are cut the way the game does", shownName("Mushroom Spore") === "Mushroom Spore" && shownName("Blue Sauna Robe") === "Blue Sauna Ro..." && shownName("Dark Stone Golem Rubble") === "Dark Stone Gol...");
 check("the line that shows a map change is there at any size", [[2560, 1392], [1920, 1080], [1283, 721], [800, 600]].every(([W, H]) => { const [x, y, w, h] = new Session().middle(W, H); return h === 2 && w > 0.5 * W && x + w <= W && y + h <= H && (x | y | w) % 2 === 0; }));
 check("bold letters for map names", drawBold("Forgotten Hollow").w > 90 && drawBold("I").a.some(v => v > 0.5));
+
+{
+  const css = fs.readFileSync(new URL("style.css", import.meta.url), "utf8"), ground = css.match(/--ground: light-dark\(#(\w{6}), #(\w{6})\)/).slice(1).map(c => [0, 2, 4].map(i => parseInt(c.slice(i, i + 2), 16)));
+  const filled = ([r, g, b]) => { const w = 240, h = 120, data = new Uint8ClampedArray(w * h * 4); for (let i = 0; i < data.length; i += 4) data.set(i / 4 % w < 150 ? [r, g, b, 255] : [120, 90, 60, 255], i); return { w, h, data }; };
+  check("knows its own page when that's what is shared", JSON.stringify(ground) === JSON.stringify([PAGE[1], PAGE[0]]) && PAGE.every(c => looksLikeTracker(filled(c)) && looksLikeTracker(filled(c.map(v => v + 3)))));
+  check("a grey, white or black window isn't it", [[240, 240, 240], [255, 255, 255], [32, 32, 32], [0, 0, 0], [49, 51, 56]].every(c => !looksLikeTracker(filled(c))));
+}
 
 // -------------------------------------------------------------- the trackers
 {
@@ -71,6 +79,23 @@ check("bold letters for map names", drawBold("Forgotten Hollow").w > 90 && drawB
 }
 {
   // Shop sales: an inventory rise with no meso pickup message isn't earnings.
+  // the clock, with made-up readings twice a second
+  const run = () => {
+    const s = new Session(), S = 1000;
+    let t = 0, exp = 100000;
+    s.hud.look = () => (exp === null ? null : { text: "", exp, pct: Math.round(exp / T.expToNext(55) * 1e4) / 100, fits: true, lead: 99 }); s.hud.spot = {};
+    return { s, go(secs, gain, seen = true) { const now = exp; for (let i = 0; i < secs * 2; i++) { t += S / 2; exp = seen ? now + Math.round(gain * (i + 1) / (secs * 2)) : null; s.lookExp(t, () => null, 100, 100); } exp = now + gain; return s.elapsed(t); }, start() { s.start(t); }, stop() { s.stop(t); }, rate: () => s.gained() / s.elapsed(t), held: () => s.held(t) };
+  };
+  const a = run(); a.start(); a.go(30, 0, false); const looking = a.held(), e1 = a.go(60, 600);
+  check(`the clock waits for the first reading (${e1} s of 60)`, looking && e1 > 58 && e1 <= 60);
+  const e2 = a.go(3600, 0, false), heldThen = a.held(), e3 = a.go(60, 600);
+  check(`a tracker left on without the game doesn't count that hour (${e2 - e1} s, then ${e3 - e2})`, heldThen && e2 - e1 <= 10 && e3 - e2 >= 59 && e3 - e2 <= 61 && Math.abs(a.rate() - 10) < 1);
+  const b = run(); b.start(); b.go(120, 1200); const e4 = b.go(600, 6000, false), e5 = b.go(60, 600);
+  check(`time out of sight counts if EXP came in then (${e4} s, then ${e5}; ${b.rate().toFixed(2)} a second)`, e4 < 131 && e5 > 775 && e5 <= 780 && Math.abs(b.rate() - 10) < 0.2);
+  b.stop(); b.go(300, 3000, false); b.start(); b.go(20, 0, false); const e6 = b.go(60, 600);
+  check(`a pause doesn't count, nor finding the game again (${e6 - e5} s of 60)`, e6 - e5 > 58 && e6 - e5 <= 60);
+}
+{
   const s = new Session(); s.feed.spot = {}; s.feed.seenAt = 0; s.expAt = 0;
   s.mesoLineAt = 1000; s.invHeld.push({ at: 2000, d: 37 }); s.settleInv(6000);             // that pickup is counted already
   s.invHeld.push({ at: 60000, d: 5200 }); s.settleInv(61000);
