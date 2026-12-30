@@ -6,12 +6,12 @@
 import fs from "node:fs";
 import { Session, looksLikeTracker, PAGE } from "./engine.js";
 import * as T from "./trackers.js?v=__VERSION__";
-import { DigitReader, parseHudText, parseMeso, mesoFields } from "./digits.js?v=__VERSION__";
+import { DigitReader, parseHudText } from "./digits.js?v=__VERSION__";
+import { BagReader } from "./bag.js?v=__VERSION__";
 import { layout, NC } from "./pixels.js?v=__VERSION__";
 import { shownName, ItemNames, alikeNames } from "./feed.js?v=__VERSION__";
 import { drawBold } from "./map.js?v=__VERSION__";
 import { SEEDS } from "./seeds.js";
-import { MESO_SEEDS } from "./seeds-meso.js";
 let fail = 0;
 const check = (name, ok) => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}`); if (!ok) fail++; };
 const random = seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -23,13 +23,11 @@ check("level from EXP amount", T.levelFromAmount(108229, 16.52) === 49);
 check("EXP and % go together", T.goTogether(490853, 52.97) === true && T.goTogether(490653, 52.99) === false && T.goTogether(3000000, 43.2) === null);
 const parse = { "65.99%": [null, 65.99], "152.2257.00%": [152225, 7], "1218.629 33 37%": [218629, 33.37], "74.60714.98%": [74607, 4.98], "?5.99%": null, "152.225 9.00%": null };
 for (const [t, want] of Object.entries(parse)) check(`parse ${JSON.stringify(t)}`, JSON.stringify(parseHudText(t)) === JSON.stringify(want));
-check("parse meso", parseMeso("2.668.039") === 2668039 && parseMeso("2 668 039") === 2668039 && parseMeso("2.6?8.039") === null);
-check("parse meso: a short group is a hidden digit", parseMeso("139 26") === null && parseMeso("139 284") === 139284 && parseMeso("13926") === 13926);
 {
   const r = new DigitReader(SEEDS);
   let hits = 0, total = 0;
   for (const [c, list] of Object.entries(SEEDS)) for (const v of list) { total++; if (r.classify(Float32Array.from(v))[0] === c) hits++; }
-  check(`digit examples recognise themselves (${hits}/${total})`, hits === total && Object.keys(MESO_SEEDS).length >= 6);
+  check(`digit examples recognise themselves (${hits}/${total})`, hits === total);
 }
 check("long names are cut the way the game does", shownName("Mushroom Spore") === "Mushroom Spore" && shownName("Blue Sauna Robe") === "Blue Sauna Ro..." && shownName("Dark Stone Golem Rubble") === "Dark Stone Gol...");
 check("the line that shows a map change is there at any size", [[2560, 1392], [1920, 1080], [1283, 721], [800, 600]].every(([W, H]) => { const [x, y, w, h] = new Session().middle(W, H); return h === 2 && w > 0.5 * W && x + w <= W && y + h <= H && (x | y | w) % 2 === 0; }));
@@ -132,6 +130,13 @@ class Game {
     for (let y = gh - 34; y < gh; y++) for (let x = T0 - 60; x < T0 + 560; x++) put(x, y, y >= gh - 18 && y < gh - 12 && x > T0 + 380 ? [170, 190, 60, 1] : dark);
     for (let y = 0; y < 11; y++) for (let x = 0; x < 3; x++) for (const at of [0, y > 7 ? 3 : 0, y > 7 ? 5 : 0, 11 + (y >> 2), 19 - (y >> 2)]) put(T0 - 34 + at + x, gh - 23 + y, white);     // LV
     for (let y = 0; y < 13; y++) for (let x = 0; x < 24; x++) put(T0 + x, gh - 24 + y, y > 2 && y < 10 && (x % 12 === 3 || x % 12 === 8 || ((y === 3 || y === 6) && x % 12 > 3 && x % 12 < 8)) ? white : [240, 128, 32, 1]);
+    if (this.bag !== undefined) {            // the inventory window's meso total
+      const [bx, by] = this.bagAt = [Math.round(gw / 2) + 60, gh - 260];
+      for (let y = -4; y < 17; y++) for (let x = -26; x < 150; x++) put(bx + x, by + y, x >= 0 && x < 142 && y >= 0 && y < 13 ? [252, 253, 255, 1] : Math.hypot(x + 14, y - 6) < 7 ? [240, 198, 45, 1] : [150, 170, 196, 1]);
+      const t = this.bag.toLocaleString("en-US");
+      text(t, "bag", bx + 140 - layout(t, "bag").w, by + 10, [25, 25, 32, 1]);
+      this.front?.(put, bx, by);             // (something over it)
+    }
     const pct = (Math.round(this.exp / T.expToNext(this.level) * 10000) / 100).toFixed(2), num = `${this.exp.toLocaleString("en-US")}[${pct}%]`;
     let x = T0 + 420;
     for (const ch of num) x += text(ch, "hud", x, gh - 21, "[]".includes(ch) ? [150, 185, 60, 1] : [225, 228, 228, 1]);
@@ -214,10 +219,26 @@ for (const [name, size] of Object.entries(sizes)) {
 }
 check("names: a near miss is the item on the list", (() => { const n = new ItemNames(); n.setItems(ITEMS); return n.closest("Stirqe Wing", "Etc")?.name === "Stirge Wing" && n.closest("Codex Page", "Etc") === null; })() && alikeNames("Egg", "Egg") === 1);
 {
-  // the inventory's meso field: white, with a gold coin beside it
-  const w = 400, h = 120, d = new Uint8ClampedArray(w * h * 4).fill(90), put = (x, y, c) => d.set([...c, 255], (y * w + x) * 4);
-  for (let y = 50; y < 64; y++) { for (let x = 120; x < 270; x++) put(x, y, [252, 252, 252]); for (let x = 100; x < 116; x++) put(x, y, [240, 190, 40]); }
-  check("finds the inventory's meso field", JSON.stringify(mesoFields({ w, h, data: d })) === "[[122,51,146,12]]");
+  // the meso total in the inventory window
+  const rand = random(8), wrong = [], tried = [0, 0], taken = [];
+  for (const [name, { gw, gh, s, sx = s, W, H, mx = W / 2, by = H }] of Object.entries(sizes)) {
+    // (only the part of the screen around it, as if that were all)
+    const x0 = 2 * Math.round((mx + 30 * sx) / 2), y0 = 2 * Math.round((by - 270 * s) / 2), game = new Game({ gw, gh, s, sx, W, H, mx, by }), bag = new BagReader();
+    const pic = () => { game.paint(); return game.get([x0, y0, Math.round(200 * sx), Math.round(40 * s)]); };
+    const get = p => ([x, y, w, h]) => { const data = new Uint8ClampedArray(w * h * 4); for (let r = 0; r < h; r++) data.set(p.data.subarray(((y + r) * p.w + x) * 4, ((y + r) * p.w + x + w) * 4), r * w * 4); return { w, h, data }; };
+    for (let i = 0; i < 12; i++) {
+      game.bag = Math.floor(10 ** (1 + rand() * 8)); game.front = null;
+      const p = pic(), found = (i > 0 && !!bag.spot) || bag.find(p, { sx, sy: s }), r = found && bag.look(get(p));
+      tried[0]++; if (!r?.sure || r.value !== game.bag) wrong.push(`${name}: ${game.bag} read ${r ? `${r.text} (${r.alike.toFixed(2)}, ${r.lead.toFixed(0)}, ${r.stray.toFixed(3)})` : "not found"}`);
+      // a pointer or a window over some of it: maybe unreadable, never wrong
+      const px = 142 - rand() * 60, py = -8 + rand() * 14, edge = i % 2;
+      game.front = (put, bx, fy) => { for (let y = 0; y < 24; y++) for (let x = 0; x < (edge ? 90 : Math.min(y, 14)); x++) if (edge || y < 16) put(bx + Math.round(px) + x, fy + Math.round(edge ? y - 5 : py + y), x === 0 || (!edge && x === y - 1) ? [15, 15, 20, 1] : [235, 238, 245, 1]); };
+      const q = bag.look(get(pic()));
+      tried[1]++; if (q && q.value !== null && q.value !== game.bag) taken.push(`${game.bag} read ${q.text}${q.sure ? ", sure" : ""}`);
+    }
+  }
+  check(`the inventory's total is read at every size (${tried[0] - wrong.length} of ${tried[0]})${wrong.length ? ` ${wrong.slice(0, 3).join("; ")}` : ""}`, !wrong.length);
+  check(`one with something in front is never taken for another (${taken.length} of ${tried[1]})${taken.length ? ` ${taken.slice(0, 3).join("; ")}` : ""}`, !taken.length);
 }
 console.log(fail ? `RESULT: FAIL (${fail})` : "RESULT: PASS");
 process.exit(fail ? 1 : 0);

@@ -5,9 +5,9 @@
 import { expToNext, levelFromAmount, ACCEPTED, ExpTracker, PctTracker, MesoTracker } from "./trackers.js?v=__VERSION__";
 import { HudReader } from "./hud.js?v=__VERSION__";
 import { PickupFeed } from "./feed.js?v=__VERSION__";
-import { DigitReader, findHud, readHud, mesoFields, findMeso, isField, readMeso, parseMeso } from "./digits.js?v=__VERSION__";
+import { BagReader } from "./bag.js?v=__VERSION__";
+import { DigitReader, findHud, readHud } from "./digits.js?v=__VERSION__";
 import { MapMatcher, findMinimap, minimapTitle } from "./map.js?v=__VERSION__";
-import { even } from "./image.js?v=__VERSION__";
 
 export { expToNext, DigitReader, MapMatcher };
 export { LOOT_TYPES } from "./feed.js?v=__VERSION__";
@@ -38,7 +38,6 @@ export function explainMiss(tiles) {
 }
 
 const fmtN = n => Math.round(n).toLocaleString("en-US");
-const same = (a, b) => { if (!a || a.length !== b.length) return false; for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return false; return true; };
 
 /** Ties it together: looks at the screen, feeds the trackers, keeps the log.
  *  The page calls look(now, frame) for every picture it takes; a frame is
@@ -50,17 +49,18 @@ export class Session {
   static INV_WAIT = 3000;     // how long a rise of the inventory total waits for its pickup message
   static INV_BEFORE = 8000;   // a message this long before the rise backs it too
 
-  /** reader, mesoReader: DigitReaders for the backup HUD reading and the
-   *  inventory total (without them, those are left out). */
-  constructor(reader = null, { level = null, onLevel = () => {}, mesoReader = null } = {}) {
-    this.reader = reader; this.mesoReader = mesoReader; this.onLevel = onLevel; this.startLevel = level;
+  /** reader: a DigitReader, the backup for the bottom bar (without it,
+   *  there is none). */
+  constructor(reader = null, { level = null, onLevel = () => {} } = {}) {
+    this.reader = reader; this.onLevel = onLevel; this.startLevel = level;
     this.hud = new HudReader(); this.oldHud = null;          // (oldHud: where the backup reader found it)
     this.feed = new PickupFeed(); this.feed.names.renamed = (was, now) => this.renameLoot(was, now);
+    this.bag = new BagReader();              // (the inventory window's meso total)
     this.maps = new MapMatcher();
     this.lootOn = true;                      // name picked-up items (and read the map for them)
     this.status = "idle"; this.miss = null; this.log = [];
     this.lastOk = this.nextHud = this.seeking = this.nextBackup = 0;
-    this.mesoBox = null; this.mesoOk = this.mesoReadAt = this.mesoSearch = 0; this.mesoSeen = false;
+    this.mesoOk = this.mesoReadAt = this.mesoSearch = 0; this.mesoSeen = false;
     this.map = null; this.mapStale = true; this.mapDark = false; this.mapNext = this.mapTries = 0;
     this.reset();
   }
@@ -131,7 +131,7 @@ export class Session {
     if (this.levelStart === null || this.mode === "pct") this.levelStart = this.pct.startLevel;
   }
   /** Another window, or the numbers moved: look for everything again. */
-  relocate() { this.hud.lose(); this.oldHud = null; this.feed.lose(); this.mesoBox = null; this.seeking = Date.now(); this.nextBackup = 0; }
+  relocate() { this.hud.lose(); this.oldHud = null; this.feed.lose(); this.bag.lose(); this.seeking = Date.now(); this.nextBackup = 0; }
 
   // ------------------------------------------------------------- the log
 
@@ -201,7 +201,7 @@ export class Session {
    *  them ready beforehand. */
   parts(now, W, H) {
     const sure = this.size && this.size[0] === W && this.size[1] === H, out = sure ? [this.feed.box] : [];
-    if (now >= this.nextHud) out.push(this.lootOn && this.middle(W, H), ...(sure ? [this.hud.box, this.mesoBox] : []));
+    if (now >= this.nextHud) out.push(this.lootOn && this.middle(W, H), ...(sure ? [this.hud.box, this.bag.box] : []));
     return out.filter(Boolean);
   }
   /** A thin line across the middle: enough to see the screen go dark. */
@@ -212,7 +212,7 @@ export class Session {
   look(now, frame) {
     if (!this.running) return;
     const { w: W, h: H } = frame, get = box => frame.get(box);
-    if (this.size && (this.size[0] !== W || this.size[1] !== H)) { this.hud.lose(); this.oldHud = null; this.mesoBox = null; this.seeking = now; }
+    if (this.size && (this.size[0] !== W || this.size[1] !== H)) { this.hud.lose(); this.oldHud = null; this.bag.lose(); this.seeking = now; }
     this.size = [W, H];
     this.findBar(now, get, W, H);
     if (now >= this.nextHud) {
@@ -291,7 +291,7 @@ export class Session {
     this.noteDecision(now, decision, lostBefore);
     const el = this.elapsed(now), g = this.gained();
     if (g !== null && (!this.history.length || el - this.history.at(-1)[0] >= 5)) { this.history.push([el, g]); if (this.history.length > 80) this.history.shift(); }
-    const m = this.mesoReader ? this.lookMeso(now, get, W, H) : null;
+    const m = this.lookMeso(now, get, W, H);
     this.addRow({ time: new Date(now).toISOString(), text, exp: parsed?.[0] ?? "", pct: parsed?.[1] ?? "", decision, gained: g === null ? "" : Math.round(g),
                   mesoText: m?.text ?? "", meso: m?.value ?? "", mesoDecision: m?.decision ?? "",
                   pickups: this.feed.showing.map(o => `${o.slot}:${o.type}${o.value}`).join(" "), pickupMesos: this.mesoFromFeed });
@@ -390,16 +390,15 @@ export class Session {
   /** The meso total, if the Item Inventory window is open. */
   lookMeso(now, get, W, H) {
     this.settleInv(now);
-    if ((!this.mesoBox || now - this.mesoOk > 4000) && now - this.mesoSearch > (this.mesoSeen ? 4000 : 6000)) {
+    const { bag } = this, { spot } = this.hud;     // (the bottom bar gives the scale)
+    if (spot && (!bag.box || now - this.mesoOk > 4000) && now - this.mesoSearch > (this.mesoSeen ? 4000 : 6000)) {
       this.mesoSearch = now;                 // (a search of the whole picture: only now and then)
-      const full = get([0, 0, W, H]), box = full ? findMeso(full, this.mesoReader) : null;
-      this.mesoUnreadable = !box && !!full && mesoFields(full).length > 0;
-      if (box) { this.mesoBox = even(box); this.mesoOk = now; }
+      const full = get([0, 0, W, H]);
+      if (full && bag.find(full, spot)) this.mesoOk = now;
     }
-    const img = this.mesoBox && get(this.mesoBox);
-    if (!img || !isField(img)) { this.mesoPic = null; return null; }     // (closed, or something in front of it)
-    if (!same(this.mesoPic?.data, img.data)) { const r = readMeso(img, this.mesoReader); this.mesoPic = { data: img.data.slice(), text: r.text || "", value: parseMeso(r.text), sure: r.sure }; }
-    const { text, value, sure } = this.mesoPic;
+    const r = bag.look(get);
+    if (!r) return null;                     // (closed, or something in front of it)
+    const { text, value, sure } = r;
     if (value !== null) {
       // Back after being hidden while pickups came in: those are counted
       // already, so start again from the new total.
@@ -492,7 +491,7 @@ export class Session {
       running: !!this.running, status: this.status, elapsed: el, held: this.held(now), mode: this.mode, stale: this.running && now - this.lastOk > Session.HOLD * 1000,
       exp: g, expHr, nowHr, pctHr, level, pct, eta, needsLevel: this.mode === "pct" && !this.pct.startLevel, levels: this.levels, lost: this.lost,
       mesos: this.mesos, mesoHr, mesoTotal: this.meso.last, mesoSpent: this.meso.spent, mesoSold: this.mesoSold,
-      mesoVisible: !!this.mesoBox && now - this.mesoReadAt < 6000, feedActive: !!this.feed.spot && now - this.feed.seenAt < 60000,
+      mesoVisible: !!this.bag.box && now - this.mesoReadAt < 6000, feedActive: !!this.feed.spot && now - this.feed.seenAt < 60000,
       loot: this.lootList(), itemsSeen: this.itemsSeen, map: this.map ? this.map.name : null,
     };
   }

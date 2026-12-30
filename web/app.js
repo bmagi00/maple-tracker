@@ -2,7 +2,6 @@
 // hands its pictures to the engine, and shows the numbers.
 import { DigitReader, Session, LOOT_TYPES, expToNext } from "./engine.js?v=__VERSION__";
 import { SEEDS } from "./seeds.js?v=__VERSION__";
-import { MESO_SEEDS } from "./seeds-meso.js?v=__VERSION__";
 
 const $ = id => document.getElementById(id);
 const store = {
@@ -38,12 +37,9 @@ function when(t) {
 }
 
 // ---------------------------------------------------------------- engine
-const mesoSeeds = {};
-for (const src of [MESO_SEEDS, SEEDS]) for (const [c, v] of Object.entries(src)) (mesoSeeds[c] ||= []).push(...v);
 const session = new Session(new DigitReader(SEEDS), {
   level: store.get("mt.level", null),
   onLevel: lv => store.set("mt.level", lv),
-  mesoReader: new DigitReader(mesoSeeds),
 });
 
 // ------------------------------------------------------------ item names
@@ -527,7 +523,7 @@ $("sessions-more").onclick = () => { pastAll = !pastAll; renderPast(); };
 // ---------------------------------------------------------- what it sees
 function drawSees(src) {
   const last = session.log.at(-1);
-  for (const [id, box] of [["see-exp", session.hud.box || session.oldHud?.exp], ["see-meso", session.mesoBox], ["see-feed", session.feed.box]]) {
+  for (const [id, box] of [["see-exp", session.hud.box || session.oldHud?.exp], ["see-meso", session.bag.box], ["see-feed", session.feed.box]]) {
     const c = $(id), ctx = c.getContext("2d");
     ctx.clearRect(0, 0, c.width, c.height);
     if (!box) continue;

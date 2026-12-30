@@ -3,26 +3,18 @@
 // It's drawn with a tiny font of its own, 5 x 7 dots, always starting at the
 // same place beside the level tiles, so on the game's own pixel grid (see
 // pixels.js) every digit is compared exactly where it must be.
-import { Grid, layout, evidence, GAME_SIZES, NC, RIGHT } from "./pixels.js?v=__VERSION__";
+import { Grid, layout, GAME_SIZES, NC, RIGHT } from "./pixels.js?v=__VERSION__";
+import { NumberReader, shape, grouped } from "./numbers.js?v=__VERSION__";
 import { blocks, even } from "./image.js?v=__VERSION__";
 import { goTogether } from "./trackers.js?v=__VERSION__";
 
 const START = 30;                            // the grid column where the number starts
 const TEXT_X = 420.6, TEXT_Y = 3.3;          // from the level tiles: across to the number, down to its baseline
-const NOISE = 60;
 const LIKE = { 0: "8963", 1: "74", 2: "378", 3: "8925", 4: "19", 5: "6398", 6: "8059", 7: "123", 8: "3096", 9: "8035" };   // digits that look alike
 
-/** Every way the number can be laid out ("d" is a digit): "1,234,567[89.01%]",
- *  and where each character starts. */
+/** Every way the number can be laid out: "1,234,567[89.01%]". */
 const SHAPES = [];
-for (let n = 1; n <= 10; n++) for (let m = 1; m <= 2; m++) {
-  let t = "";
-  for (let i = n; i > 0; i--) t += "d" + (i > 1 && i % 3 === 1 ? "," : "");
-  t += "[" + "d".repeat(m) + ".dd%]";
-  let x = 0;
-  const at = [...t].map(ch => { const a = x; x += layout(ch === "d" ? "0" : ch, "hud").w; return a; });
-  if (START + x < NC - 4) SHAPES.push({ t, at });
-}
+for (let n = 1; n <= 10; n++) for (const m of ["d", "dd"]) { const q = shape(`${grouped(n)}[${m}.dd%]`, "hud", { start: START }); if (q.to < NC - 4) SHAPES.push(q); }
 const value = text => { const [a, p] = text.split("["); return [Number(a.replace(/,/g, "")), parseFloat(p)]; };
 
 // --------------------------------------------------------- the level tiles
@@ -61,7 +53,7 @@ export function levelTiles(img, y0, H) {
 /** Finds and reads the EXP number beside the level tiles. */
 export class HudReader {
   constructor() {
-    this.grid = new Grid(1, { sharp: 0, below: 2 });
+    this.num = new NumberReader(new Grid(1, { sharp: 0, below: 2 }), "hud", SHAPES, { like: LIKE, solid: ch => (ch === "[" || ch === "]" ? 0.5 : 0.95) });
     this.spot = this.tiles = null;           // where the number is, and the level tiles
     this.job = this.queue = this.before = null; this.round = this.nextRound = 0;
   }
@@ -73,79 +65,17 @@ export class HudReader {
     return box[2] > 40 && box[3] > 8 ? box : null;
   }
   get box() { return this.spot && this.size ? HudReader.box(this.spot, ...this.size) : null; }
-  put(img, box, p) { const g = this.grid; g.place(img.w, img.h, p.x - box[0] + (RIGHT - START) * p.sx, p.y - box[1], p.sx, p.sy); g.load(img.data); return g; }
+  put(img, box, p) { const g = this.num.grid; g.place(img.w, img.h, p.x - box[0] + (RIGHT - START) * p.sx, p.y - box[1], p.sx, p.sy); g.load(img.data); }
 
-  /** What the picture says of each character at each place: {look(ch, x):
-   *  {ch, hit, full, s}, digit(x): the likeliest there}. rough: with
-   *  energies that are about right (while searching). */
-  places(rough) {
-    const g = this.grid, memo = new Map(), look = (ch, x) => {
-      const key = ch + x;
-      let v = memo.get(key);
-      if (!v) { g.match(layout(ch, "hud"), 0, START + x, rough); memo.set(key, v = { ch, hit: g.hit, full: g.full, s: evidence(g.hit, g.full, ch === "[" || ch === "]" ? 0.5 : 0.95, NOISE) }); }
-      return v;
-    }, digit = x => {
-      let v = memo.get(x);
-      if (!v) { v = look("0", x); for (let d = 1; d < 10; d++) { const q = look(String(d), x); if (q.s > v.s) v = q; } memo.set(x, v); }
-      return v;
-    };
-    return { look, digit };
-  }
-  /** The likeliest layouts, going by each character on its own: [{s, text,
-   *  at (where each character starts), alike}]. */
-  guesses({ look, digit }) {
-    const g = this.grid;
-    return SHAPES.map(({ t, at }) => {
-      let s = 0, hit = 0, full = 0, text = "";
-      for (let i = 0; i < t.length; i++) { const c = t[i] === "d" ? digit(at[i]) : look(t[i], at[i]); s += c.s; hit += c.hit; full += c.full; text += c.ch; }
-      return { s, text, at, alike: hit / Math.sqrt(full * g.energy(0, START - 1, START + at.at(-1) + 3) + 1e-6) };
-    }).sort((a, b) => b.s - a.s);
-  }
-  /** What the number says with the grid as placed: {text, exp, pct, alike,
-   *  solid, lead (over the next best), fits (the two go together)}. */
+  /** What the number says with the grid as placed: {text, shape, exp, pct,
+   *  alike, solid, lead (over the next best), fits (the two go together)}. */
   read() {
-    const g = this.grid, P = this.places(), all = new Map();
-    if (this.pairsOf !== g.epoch) { this.pairsOf = g.epoch; this.pairs = new Map(); }
-    // Neighbours blur into each other, so the likeliest layouts are compared
-    // as a whole, trying other digits in every place. (shared: what two
-    // neighbours have in common: the pair's energy less each one's own)
-    const shared = (p, q, x, y) => {
-      const key = p + q + x;
-      let v = this.pairs.get(key);
-      if (v === undefined) this.pairs.set(key, v = g.own(layout(p + q, "hud"), 0, START + x)[0] - g.own(layout(p, "hud"), 0, START + x)[0] - g.own(layout(q, "hud"), 0, START + y)[0]);
-      return v;
-    };
-    const whole = (text, at) => {
-      let v = all.get(text);
-      if (v === undefined) {
-        let hit = 0, full = 0;
-        for (let i = 0; i < text.length; i++) {
-          const c = P.look(text[i], at[i]), lit = 1 - g.light(0, START + at[i], START + at[i] + 6);
-          hit += c.hit; full += c.full + (i ? lit * lit * shared(text[i - 1], text[i], at[i - 1], at[i]) : 0);
-        }
-        all.set(text, v = evidence(hit, full, Math.min(1.3, Math.max(0.5, hit / full / 255)), NOISE));
-      }
-      return v;
-    };
-    for (const { text: t0, at } of this.guesses(P).slice(0, 2)) {
-      let text = t0, s = whole(text, at);
-      for (let i = 0, still = 0; still < text.length; i = (i + 1) % text.length, still++) {
-        const others = [...(LIKE[text[i]] || "")].map(d => text.slice(0, i) + d + text.slice(i + 1)).sort((a, b) => whole(b, at) - whole(a, at));
-        if (others.length && whole(others[0], at) > s) { text = others[0]; s = whole(text, at); still = -1; i--; }     // (this place again: its new digit has other look-alikes)
-      }
-    }
-    const top = [...all].sort((a, b) => b[1] - a[1]);
+    const top = this.num.likeliest();
     let best = top[0], fits = goTogether(...value(best[0]));
     // The amount and the % have to go together: that settles close calls.
     if (fits === false) { const q = top.find(([t, s]) => s > best[1] - 15 && goTogether(...value(t))); if (q) { best = q; fits = true; } }
     const rival = top.find(t => t !== best && !(fits && goTogether(...value(t[0])) === false)), [exp, pct] = value(best[0]);
-    return { text: best[0], exp, pct, fits, ...this.quality(best[0]), lead: best[1] - (rival?.[1] ?? 0) };
-  }
-  /** How well a text matches the picture, as placed. */
-  quality(text) {
-    const g = this.grid, S = layout(text, "hud", false);
-    g.match(S, 0, START);
-    return { alike: g.hit / Math.sqrt(g.full * g.energy(0, START - 1, START + S.w) + 1e-6), solid: g.hit / g.full / 255 };
+    return { text: best[0], shape: best[2], exp, pct, fits, ...this.num.quality(best[0], best[2]), lead: best[1] - (rival?.[1] ?? 0) };
   }
   /** A look at the number: what read() gives, or null (nothing there). */
   look(get, W, H) {
@@ -224,7 +154,7 @@ export class HudReader {
         }
         const [dx, dy] = J.places.shift(), p = { ...J.p, x: J.p.x + dx * J.p.sx, y: J.p.y + dy * J.p.sy };
         this.put(J.img, J.box, p);
-        const [q] = this.guesses(this.places(true));
+        const [q] = this.num.guesses(this.num.places(true));
         if (!J.best || q.alike > J.best.alike) J.best = { alike: q.alike, p, from: J.p, img: J.img, box: J.box };
         if (!J.places.length) { J.places = null; if (J.stops.includes(++J.tried) || J.best.alike > 0.8) this.promising(J); }
       }
@@ -240,11 +170,11 @@ export class HudReader {
   /** The game's scale is nearly always an exact one: the picture's height by
    *  the game's own, or pixel for pixel. If the spot found is all but that,
    *  take it exactly (this short number alone gives it to some 0.2%). */
-  exact({ p, img, box, text }, W, H) {
+  exact({ p, img, box, text, shape }, W, H) {
     const near = (list, s) => list.filter(q => Math.abs(q / s - 1) < 0.006).sort((a, b) => Math.abs(a - s) - Math.abs(b - s))[0], whole = [1, 1.25, 1.5, 1.75, 2];
     const sy = near([...GAME_SIZES.map(z => H / z[1]), ...whole], p.sy), sx = Math.abs(p.sx / p.sy - 1) < 0.006 ? sy : near([...GAME_SIZES.map(z => W / z[0]), ...whole], p.sx);
     if (!sx || !sy) return p;
-    const score = q => { this.put(img, box, q); return this.quality(text).alike; }, was = score(p), mid = layout(text, "hud").w / 2;
+    const score = q => { this.put(img, box, q); return this.num.quality(text, shape).alike; }, was = score(p), mid = layout(text, "hud").w / 2;
     let q = { x: p.x + mid * (p.sx - sx), y: p.y, sx, sy, exact: true }, s = score(q);
     for (let d = 0.2; d > 0.02; d /= 2) for (let more = true; more;) {
       more = false;
@@ -255,11 +185,11 @@ export class HudReader {
   /** Move the spot about in ever smaller steps while the number reads
    *  better. -> null: not done, else whether it's there. */
   fit(J) {
-    const F = J.fit, score = p => { this.put(F.img, F.box, p); return this.quality(F.text).alike; };
+    const F = J.fit, score = p => { this.put(F.img, F.box, p); return this.num.quality(F.text, F.shape).alike; };
     if (!F.text) {
       this.put(F.img, F.box, F.p);
       const r = this.read();
-      F.text = r.text;
+      F.text = r.text; F.shape = r.shape;
       if (F.done) {
         if (r.text === F.last) {
           // (an amount and a % that go together are hardly a coincidence)

@@ -1,8 +1,7 @@
 // Reading numbers by comparing each character with examples of the game's
-// own digits, whatever their size. Used for the meso total in the inventory
-// window, and as the backup for HUDs the pixel reader (hud.js) can't place
-// or that show only the %.
-import { crop, hsv, blocks, components, morph, percentileOfBytes, resize, resizeArea } from "./image.js?v=__VERSION__";
+// own digits, whatever their size. The backup for HUDs the pixel reader
+// (hud.js) can't place or that show only the %.
+import { crop, hsv, components, morph, resize, resizeArea } from "./image.js?v=__VERSION__";
 import { levelFromAmount } from "./trackers.js?v=__VERSION__";
 import { levelTiles } from "./hud.js?v=__VERSION__";
 
@@ -135,98 +134,6 @@ export function findHud(img, reader, why = {}) {
   return pctOnly;
 }
 
-// ------------------------------------------------------------ meso field
-//
-// With the Item Inventory window open, the meso total sits in a white field
-// next to a gold coin: (coin) [   2,668,039 ] MESOS. Dark digits on white,
-// so the crop is inverted and read with the same digit matcher.
-
-const white = (r, g, b) => { const lo = Math.min(r, g, b); return lo >= 228 && Math.max(r, g, b) - lo <= 30; };
-/** White fields with a gold coin on their left: candidate meso boxes. */
-export function mesoFields(img) {
-  const { w, h, data } = img, out = [];
-  // Rows with a long stretch of white (every fourth row will do: the field
-  // is higher than that), then only what's around those.
-  const bands = [];
-  for (let y = 2; y < h; y += 4) {
-    for (let x = 0, i = y * w * 4, run = 0, miss = 0; x < w; x += 2, i += 8) {
-      if (data[i] >= 228 && white(data[i], data[i + 1], data[i + 2])) { run++; miss = 0; if (run < 20) continue; }
-      else if (run && ++miss < 6) continue;  // (over the digits)
-      else { run = miss = 0; continue; }
-      const last = bands.at(-1);
-      if (last && y - last[1] <= 8) last[1] = y; else bands.push([y, y]);
-      break;
-    }
-  }
-  const fields = bands.flatMap(([a, b]) => { const y0 = Math.max(0, a - 8), part = { w, h: Math.min(h, b + 9) - y0, data: data.subarray(y0 * w * 4) }; return blocks(part, white, 228).map(([x, y, ...r]) => [x, y + y0, ...r]); })
-    .filter(([, , bw, bh, n]) => bh >= 9 && bh <= 50 && bw / bh >= 5 && bw / bh <= 18 && n >= 0.55 * bw * bh);
-  for (const [x0, y0, bw, bh] of fields.sort((a, b) => b[4] - a[4])) {
-    const cx0 = Math.max(0, Math.round(x0 - 1.8 * bh)), cx1 = Math.max(0, x0 - 1);
-    let gold = 0, n = 0;
-    for (let y = y0; y < y0 + bh; y++) for (let x = cx0; x < cx1; x++) {
-      const j = (y * w + x) * 4, [H, S, V] = hsv(data[j], data[j + 1], data[j + 2]);
-      if (H >= 15 && H <= 35 && S >= 100 && V >= 130) gold++;
-      n++;
-    }
-    if (n && gold / n >= 0.12) out.push([x0 + 2, y0 + 1, bw - 4, bh - 2]);
-  }
-  return out;
-}
-/** Is this (still) a white field? */
-export function isField(img) {
-  let n = 0, all = 0;
-  for (let i = 0; i < img.data.length; i += 28) { all++; if (white(img.data[i], img.data[i + 1], img.data[i + 2])) n++; }
-  return n > 0.4 * all;
-}
-
-export function findMeso(img, reader) {
-  for (const box of mesoFields(img))
-    if (parseMeso(readMeso(crop(img, ...box), reader).text) !== null) return box;
-  return null;
-}
-
-/** Read the meso field: invert (dark digits -> light) and match. The
- *  field is wide and the number small, so trim to the digits first. */
-export function readMeso(img, reader) {
-  let x0 = img.w, x1 = -1;
-  for (let y = 0; y < img.h; y++) for (let x = 0; x < img.w; x++) {
-    const i = (y * img.w + x) * 4;
-    if (Math.min(img.data[i], img.data[i + 1], img.data[i + 2]) < 200) { if (x < x0) x0 = x; if (x > x1) x1 = x; }
-  }
-  if (x1 > x0 && x1 - x0 < img.w - 6) img = crop(img, Math.max(0, x0 - 3), 0, Math.min(img.w, x1 + 4) - Math.max(0, x0 - 3), img.h);
-  const plain = invert(img, 1);
-  const r = reader.read(plain);
-  if (parseMeso(r.text) !== null) return r;
-  // A scaled-up or blurry picture turns the thin strokes light grey and
-  // broken: try again with the contrast turned up.
-  const strong = reader.read(invert(img, 2.2));
-  return parseMeso(strong.text) !== null ? strong : r;
-}
-/** Dark-on-white to light-on-dark, with optional contrast boost. */
-function invert(img, gain) {
-  const n = img.w * img.h, m = new Uint8Array(n);
-  for (let i = 0; i < n; i++) m[i] = Math.min(img.data[i * 4], img.data[i * 4 + 1], img.data[i * 4 + 2]);
-  const bg = percentileOfBytes(m, 80);
-  const inv = new Uint8ClampedArray(n * 4);
-  for (let i = 0; i < n; i++) {
-    const v = gain === 1 ? 255 - Math.max(img.data[i * 4], img.data[i * 4 + 1], img.data[i * 4 + 2])   // as before
-      : Math.max(0, Math.min(255, (bg - m[i]) * gain + 255 - bg));
-    inv[i * 4] = inv[i * 4 + 1] = inv[i * 4 + 2] = v; inv[i * 4 + 3] = 255;
-  }
-  return { w: img.w, h: img.h, data: inv };
-}
-
-/** '2.668.039' -> 2668039 (commas read as points). */
-export function parseMeso(text) {
-  if (!text) return null;
-  // Read with gaps between the groups, every group after the first must
-  // have three digits: "139 26" is "139 2?6" with a digit hidden, not 13,926.
-  const sp = text.trim().replace(/\s+/g, " ");
-  if (sp.includes(" ") && !/^\d{1,3}( \d{3})+$/.test(sp)) return null;
-  const t = sp.replace(/ /g, "");
-  if (!/^\d{1,3}(\.\d{3})*$/.test(t) && !/^\d{1,10}$/.test(t)) return null;
-  return parseInt(t.replace(/\./g, ""), 10);
-}
 // ---------------------------------------------------------- digit reader
 
 export const NORM_H = 22;
