@@ -14,12 +14,17 @@ itself. Shows EXP/hour, your recent pace, level, % and time to next level.
 ## Use it in your browser (no install, Windows or Mac)
 
 **[Open Maple Tracker](https://bmagi00.github.io/maple-tracker/)** in Chrome or Edge on your second
-device, click **Share game window**, and pick the window showing your stream. It finds the HUD
-by itself and shows EXP/hour, mesos/hour (keep the Item Inventory window open in the game),
-your level, % and time to next level, and the items you pick up (named with
-[maplestory.io](https://maplestory.io)'s item list, with the map read from the minimap).
-**Pop out** gives a small always-on-top window.
-Everything runs in the tab; nothing is uploaded.
+device, press **Share game window**, and pick the window showing your stream. It finds the EXP bar
+and the pickup messages by itself and shows:
+
+- EXP and mesos per hour, and how the pace went over the session
+- your level, how far this session took you, and the time to the next one
+- the items you pick up (named with [maplestory.io](https://maplestory.io)'s item list)
+- your past sessions, with the best one marked
+
+**Pop out** gives a small window with your numbers that stays on top. The clock runs only while the
+game can be seen, so a tracker left on doesn't spoil your rates. Everything runs in the tab; nothing
+is uploaded.
 
 ## Download the Windows app
 
