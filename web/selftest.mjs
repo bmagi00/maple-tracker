@@ -1,126 +1,198 @@
 // Quick checks run before each publish: node web/selftest.mjs
-import * as E from "./engine.js";
+//
+// The big one draws a make-believe game (scenery, bottom bar, pickup
+// messages coming in and fading) at several window sizes, plays it to the
+// engine picture by picture, and checks that everything was counted.
+import { Session } from "./engine.js";
+import * as T from "./trackers.js?v=__VERSION__";
+import { DigitReader, parseHudText, parseMeso, mesoFields } from "./digits.js?v=__VERSION__";
+import { layout, NC } from "./pixels.js?v=__VERSION__";
+import { shownName, ItemNames, alikeNames } from "./feed.js?v=__VERSION__";
+import { drawBold } from "./map.js?v=__VERSION__";
 import { SEEDS } from "./seeds.js";
 import { MESO_SEEDS } from "./seeds-meso.js";
-import { FEED_SEEDS } from "./seeds-feed.js";
 let fail = 0;
 const check = (name, ok) => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}`); if (!ok) fail++; };
+const random = seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+// --------------------------------------------------------- numbers and text
 const table = { 1: 15, 5: 135, 6: 372, 10: 1716, 20: 20216, 30: 95700, 49: 655200, 50: 709716, 51: 748608, 60: 1209994, 70: 2062925, 89: 5684790 };
-check("EXP table matches MeowDB", Object.entries(table).every(([l, v]) => E.expToNext(Number(l)) === v));
-check("level from EXP amount", E.levelFromAmount(108229, 16.52) === 49);
-const parse = { "65.99%": [null, 65.99], "152.2257.00%": [152225, 7], "1218.629 33 37%": [218629, 33.37],
-  "74.60714.98%": [74607, 4.98], "?5.99%": null, "152.225 9.00%": null };
-for (const [t, want] of Object.entries(parse)) check(`parse ${JSON.stringify(t)}`, JSON.stringify(E.parseHudText(t)) === JSON.stringify(want));
-check("parse meso", E.parseMeso("2.668.039") === 2668039 && E.parseMeso("2 668 039") === 2668039 && E.parseMeso("2.6?8.039") === null);
-check("parse meso: a short group is a hidden digit", E.parseMeso("139 26") === null && E.parseMeso("139 284") === 139284 && E.parseMeso("13926") === 13926);
+check("EXP table matches MeowDB", Object.entries(table).every(([l, v]) => T.expToNext(Number(l)) === v));
+check("level from EXP amount", T.levelFromAmount(108229, 16.52) === 49);
+check("EXP and % go together", T.goTogether(490853, 52.97) === true && T.goTogether(490653, 52.99) === false && T.goTogether(3000000, 43.2) === null);
+const parse = { "65.99%": [null, 65.99], "152.2257.00%": [152225, 7], "1218.629 33 37%": [218629, 33.37], "74.60714.98%": [74607, 4.98], "?5.99%": null, "152.225 9.00%": null };
+for (const [t, want] of Object.entries(parse)) check(`parse ${JSON.stringify(t)}`, JSON.stringify(parseHudText(t)) === JSON.stringify(want));
+check("parse meso", parseMeso("2.668.039") === 2668039 && parseMeso("2 668 039") === 2668039 && parseMeso("2.6?8.039") === null);
+check("parse meso: a short group is a hidden digit", parseMeso("139 26") === null && parseMeso("139 284") === 139284 && parseMeso("13926") === 13926);
 {
-  const m = new E.MesoTracker(); m.update(13926); m.update(13926);
+  const r = new DigitReader(SEEDS);
+  let hits = 0, total = 0;
+  for (const [c, list] of Object.entries(SEEDS)) for (const v of list) { total++; if (r.classify(Float32Array.from(v))[0] === c) hits++; }
+  check(`digit examples recognise themselves (${hits}/${total})`, hits === total && Object.keys(MESO_SEEDS).length >= 6);
+}
+check("long names are cut the way the game does", shownName("Mushroom Spore") === "Mushroom Spore" && shownName("Blue Sauna Robe") === "Blue Sauna Ro..." && shownName("Dark Stone Golem Rubble") === "Dark Stone Gol...");
+check("the line that shows a map change is there at any size", [[2560, 1392], [1920, 1080], [1283, 721], [800, 600]].every(([W, H]) => { const [x, y, w, h] = new Session().middle(W, H); return h === 2 && w > 0.5 * W && x + w <= W && y + h <= H && (x | y | w) % 2 === 0; }));
+check("bold letters for map names", drawBold("Forgotten Hollow").w > 90 && drawBold("I").a.some(v => v > 0.5));
+
+// -------------------------------------------------------------- the trackers
+{
+  const m = new T.MesoTracker(); m.update(13926); m.update(13926);
   const d = [m.update(139284), m.update(139284), m.update(139300)];
-  const m2 = new E.MesoTracker(); m2.update(94236); m2.update(94236);
-  const d2 = []; for (let i = 0; i < 20; i++) d2.push(m2.update(94));
-  check(`a total read as just its start ("94" after 94 236) is never spending (${d2.at(-1)}, spent ${m2.spent})`, m2.spent === 0 && m2.last === 94236 && m2.update(94250) === "gain" && m2.gained === 14);
+  const m2 = new T.MesoTracker(); m2.update(94236); m2.update(94236);
+  for (let i = 0; i < 20; i++) m2.update(94);
+  check("a total read as just its start (\"94\" after 94 236) is never spending", m2.spent === 0 && m2.last === 94236 && m2.update(94250) === "gain" && m2.gained === 14);
   check(`a huge jump that holds starts again, not counted (${d.join(" ")}, gained ${m.gained})`, d[1] === "jump-ignored" && m.gained === 16);
 }
-const r = new E.DigitReader(SEEDS);
-let hits = 0, total = 0;
-for (const [c, list] of Object.entries(SEEDS)) for (const v of list) { total++; if (r.classify(Float32Array.from(v))[0] === c) hits++; }
-check(`HUD digit examples recognise themselves (${hits}/${total})`, hits === total);
-check("meso examples present", Object.keys(MESO_SEEDS).length >= 6);
-// A noisy percentage-only session: ~1% error at most.
-const t = new E.PctTracker(30); let pct = 40, rnd = 7;
-const rand = () => (rnd = (rnd * 16807) % 2147483647) / 2147483647;
-for (let i = 0; i < 3000; i++) {
-  pct += 0.01 + rand() * 0.02;
-  if (pct >= 100) pct -= 100;
-  const shown = Math.floor(pct * 100) / 100;
-  t.update(rand() < 0.05 ? null : rand() < 0.03 ? shown + 5 : shown);
-}
-const truth = (100 - 40) / 100 * E.expToNext(30) + (pct) / 100 * E.expToNext(31);
-check(`percentage tracker within 2% (${(t.gained / truth * 100 - 100).toFixed(2)}%)`, Math.abs(t.gained / truth - 1) < 0.02 && t.levels === 1);
-// Pickup messages: a simulated feed (newest at the bottom, 6 lines shown,
-// bright for a second then fading, bursts of several lines between looks,
-// repeated values), read 10 times a second. Every meso must count once.
 {
-  const ft = new E.FeedTracker();
-  let feed = [], truthMesos = 0, rnd2 = 11, now = 0;
-  const rand2 = () => (rnd2 = (rnd2 * 16807) % 2147483647) / 2147483647;
-  const kinds = ["exp", "party", "meso", "meso", "item"];
-  for (let step = 0; step < 3000; step++) {
-    now += 100;
-    const burst = rand2() < 0.12 ? 1 + Math.floor(rand2() * 4) : 0;
-    for (let b = 0; b < burst; b++) {
-      const type = kinds[Math.floor(rand2() * kinds.length)];
-      const value = type === "item" ? null : [10, 11, 12, 25, 3, 8][Math.floor(rand2() * 6)];
-      if (type === "meso") truthMesos += value;
-      feed.unshift({ type, value, born: now });
-    }
-    feed = feed.filter(l => now - l.born < 1500).slice(0, 6);
-    const obs = feed.map((l, slot) => {
-      const age = now - l.born, fade = age < 900 ? 1 : 1 - (age - 900) / 700;
-      const strength = 140 * fade * (slot > 3 ? 0.85 : 1);
-      if (strength < 85) return null;
-      return { slot, strength, type: l.type, value: l.value, sure: strength > 120 };
-    }).filter(Boolean);
-    ft.update(now, obs);
+  // a noisy percentage-only session: 2% error at most
+  const t = new T.PctTracker(30), rand = random(7);
+  let pct = 40;
+  for (let i = 0; i < 3000; i++) {
+    pct += 0.01 + rand() * 0.02;
+    if (pct >= 100) pct -= 100;
+    const shown = Math.floor(pct * 100) / 100;
+    t.update(rand() < 0.05 ? null : rand() < 0.03 ? shown + 5 : shown);
   }
-  for (let k = 0; k < 30; k++) { now += 100; ft.update(now, []); }
-  check(`pickup tracker counts every meso once (${ft.mesos} of ${truthMesos})`, ft.mesos === truthMesos);
+  const truth = 0.6 * T.expToNext(30) + pct / 100 * T.expToNext(31);
+  check(`percentage tracker within 2% (${(t.gained / truth * 100 - 100).toFixed(2)}%)`, Math.abs(t.gained / truth - 1) < 0.02 && t.levels === 1);
 }
-check("feed digit examples present", Object.keys(FEED_SEEDS).length >= 10);
-// Level-up from 98% of level 49 to 0.3% of level 50: the new level is 50
-// (from 0.3%, the amount alone would fit several levels).
 {
-  const t = new E.ExpTracker(), r49 = E.expToNext(49), r50 = E.expToNext(50);
-  const rd = (lv, p) => [Math.round(E.expToNext(lv) * p / 100), p];
-  for (const p of [98.19, 98.19, 98.19, 98.5, 99.2]) t.update(rd(49, p));
-  for (let i = 0; i < 4; i++) t.update(rd(50, 0.3));
-  check(`level after a level-up is known (${t.level})`, t.level === 50 && t.levels === 1);
+  const at = (lv, exp) => [exp, Math.round(exp / T.expToNext(lv) * 10000) / 100], t = new T.ExpTracker(), go = (r, n = 1) => { let d; while (n--) d = t.update(r); return d; };
+  go(at(49, 643000), 3); go(at(49, 650000)); go(at(50, 2100), 4);
+  check(`a level-up counts what was left and the new level is known (+${t.gained}, level ${t.level})`, t.gained === 655200 - 643000 + 2100 && t.level === 50 && t.levels === 1);
+  go(at(50, 300000)); const before = t.gained;
+  go(at(50, 300080)); go(at(50, 300030), 4);
+  check(`a last digit misread isn't a death (${t.gained - before}, lost ${t.lost})`, t.gained - before === 30 && t.lost === 0);
+  go(at(50, 300030 - 70971), 4);
+  check(`a death is (lost ${t.lost})`, t.lost === 70971 && t.gained - before === 30);
+  check("a misread that doesn't add up is refused", go([229959, 32.29]) === "rejected" && t.gained - before === 30);
+  const u = new T.ExpTracker(); for (const r of [at(55, 900000), at(55, 900000), at(56, 5000), at(56, 5000), at(56, 5000), at(55, 900100)]) u.update(r);
+  check(`a level-up that turns out to be a misread is undone (+${u.gained})`, u.gained === 100 && u.levels === 0 && u.level === 55);
 }
-// Item names: drawn from the glyph pictures, a line of text matches its own
-// drawing better than a look-alike name.
 {
-  const { GLYPHS } = await import("./glyphs.js");
-  const render = E.atlasRenderer(GLYPHS), w = render.measure("Mushroom Spore");
-  const M = new E.LootMatcher(render);
-  M.setItems([["Mushroom Spore"], ["Red Snail Shell"], ["Squishy Liquid"], ["Tree Branch"]].map(([name], i) => ({ id: i, name, type: "Etc" })));
-  // the drawing itself, doubled in size like a screen picture, as the line
-  const r = render("Squishy Liquid x1 earned. (Etc)"), bw = r.w * 2, bh = r.h * 2, band = new Float32Array(bw * bh);
-  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) band[y * bw + x] = r.a[(y >> 1) * r.w + (x >> 1)];
-  const got = M.identify([E.bandLook({ band, bw, bh })]);
-  check(`item names from glyph pictures (${Math.round(w)}px, read "${got?.name}")`, Math.abs(w - 94) < 2 && got?.name === "Squishy Liquid" && got.item);
-  // stack sizes: "x10" adds 10
-  const counts = ["x1", "x10", "x6", "x23", "x3"].map(q => {
-    const r = render(`Tree Branch ${q} earned. (Etc)`), bw = r.w * 2, bh = r.h * 2, band = new Float32Array(bw * bh);
-    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) band[y * bw + x] = r.a[(y >> 1) * r.w + (x >> 1)];
-    return M.identify([E.bandLook({ band, bw, bh })])?.count;
-  });
-  check(`stack sizes from glyph pictures (${counts.join(" ")})`, counts.join(" ") === "1 10 6 23 3");
-  // an odd stack (over 50) counts only when every look, three at least, agrees
-  const lookOf = q => { const r = render(`Tree Branch ${q} earned. (Etc)`), bw = r.w * 2, bh = r.h * 2, band = new Float32Array(bw * bh);
-    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) band[y * bw + x] = r.a[(y >> 1) * r.w + (x >> 1)];
-    return E.bandLook({ band, bw, bh }); };
-  const once = M.identify([lookOf("x448")]), thrice = M.identify([lookOf("x60"), lookOf("x60"), lookOf("x60")]), mixed = M.identify([lookOf("x60"), lookOf("x60"), lookOf("x68")]);
-  check(`odd stacks need every look to agree (x448 once: ${once?.count}, doubt ${once?.countDoubt}; x60 thrice: ${thrice?.count}; x60 x60 x68: ${mixed?.count})`,
-    once?.count === 1 && once.countDoubt === 448 && thrice?.count === 60 && mixed?.count === 1);
+  // Shop sales: an inventory rise with no meso pickup message isn't earnings.
+  const s = new Session(); s.feed.spot = {}; s.feed.seenAt = 0; s.expAt = 0;
+  s.mesoLineAt = 1000; s.invHeld.push({ at: 2000, d: 37 }); s.settleInv(6000);             // that pickup is counted already
+  s.invHeld.push({ at: 60000, d: 5200 }); s.settleInv(61000);
+  const waiting = s.invHeld.length === 1;
+  s.settleInv(64000); s.invHeld.push({ at: 64000, d: 800 }); s.settleInv(68000);           // a sale, and another
+  const sold = s.mesoSold, log = s.events.filter(e => /no pickup/.test(e.text)).length;
+  s.expAt = 90000; s.invHeld.push({ at: 90000, d: 500 }); s.settleInv(94000);              // EXP but no messages: they can't be seen
+  check(`shop sales are left out, and rises count when the messages can't be seen (sold ${sold}, gained ${s.mesoGained})`, waiting && sold === 6000 && log === 1 && s.mesoGained === 500);
 }
-// Shop sales: an inventory rise with no meso pickup message isn't earnings.
+
+// --------------------------------------------------------- a make-believe game
+const ITEMS = [["Mushroom Spore", "Etc"], ["Red Snail Shell", "Etc"], ["Squishy Liquid", "Etc"], ["Tree Branch", "Etc"], ["Animal Fur Bundle", "Etc"], ["Stirge Wing", "Etc"], ["Orange Potion", "Use"],
+  ["Arrows for Crossbows", "Use"], ["Blue Sauna Robe", "Equip"], ["Curse Eye Tail", "Etc"], ["Cold Eye Tail", "Etc"], ["Egg", "Etc"], ["Leaf", "Etc"], ["Turkey", "Etc"], ["Firewood", "Etc"]].map(([name, type], id) => ({ id, name, type }));
+/** The game: gw x gh of its own pixels, drawn s times as big (sx across, if
+ *  it's stretched) on a W x H picture, its middle and bottom at (mx, by). */
+class Game {
+  constructor({ gw, gh, s, sx = s, W, H, mx = W / 2, by = H, seed = 3 }) {
+    Object.assign(this, { gw, gh, s, sx, W, H, mx, by, lines: [], exp: 400000, level: 55, mesos: 0, gained: 0, items: {}, rand: random(seed), t: 0, pan: 0 });
+    // scenery: a big patchwork that slides by
+    this.S = 512; this.tex = new Uint8Array(this.S * this.S * 3);
+    for (let y = 0; y < this.S; y++) for (let x = 0; x < this.S; x++) {
+      const v = 90 + 45 * Math.sin(x / 23) * Math.cos(y / 17) + (((x >> 4) * 7 + (y >> 4) * 13) % 5) * 12 + (((x * 31 + y * 17) ^ (x * y)) % 7);
+      for (let c = 0; c < 3; c++) this.tex[(y * this.S + x) * 3 + c] = Math.max(0, Math.min(255, v + (c - 1) * 18));
+    }
+  }
+  say(text) { this.lines.unshift({ text, at: this.t }); }
+  kill(exp) { this.exp += exp; this.gained += exp; this.say(`You received EXP (+${exp})`); }
+  meso(n) { this.mesos += n; this.say(`You have gained mesos (+${n})`); }
+  item(it, n = 1) { this.items[it.name] = (this.items[it.name] || 0) + n; this.say(`${shownName(it.name)} x${n} earned. (${it.type})`); }
+  /** What's drawn over the scenery: game pixel -> [r, g, b, how solid]. */
+  paint() {
+    const over = this.over = new Map(), { gw, gh } = this, put = (x, y, c) => over.set(y * 8192 + x, c), T0 = Math.round(gw / 2) - 356, dark = [38, 44, 48, 1], white = [235, 235, 235, 1];
+    const text = (t, font, x, yb, ink, shade) => { const S = layout(t, font); for (const [list, c] of [[S.shade, shade], [S.ink, ink]]) if (c) for (const p of list) { const r = Math.floor((p + 8) / NC); put(x + p - r * NC, yb + r, c); } return S.w; };
+    for (let y = gh - 34; y < gh; y++) for (let x = T0 - 60; x < T0 + 560; x++) put(x, y, y >= gh - 18 && y < gh - 12 && x > T0 + 380 ? [170, 190, 60, 1] : dark);
+    for (let y = 0; y < 11; y++) for (let x = 0; x < 3; x++) for (const at of [0, y > 7 ? 3 : 0, y > 7 ? 5 : 0, 11 + (y >> 2), 19 - (y >> 2)]) put(T0 - 34 + at + x, gh - 23 + y, white);     // LV
+    for (let y = 0; y < 13; y++) for (let x = 0; x < 24; x++) put(T0 + x, gh - 24 + y, y > 2 && y < 10 && (x % 12 === 3 || x % 12 === 8 || ((y === 3 || y === 6) && x % 12 > 3 && x % 12 < 8)) ? white : [240, 128, 32, 1]);
+    const pct = (Math.round(this.exp / T.expToNext(this.level) * 10000) / 100).toFixed(2), num = `${this.exp.toLocaleString("en-US")}[${pct}%]`;
+    let x = T0 + 420;
+    for (const ch of num) x += text(ch, "hud", x, gh - 21, "[]".includes(ch) ? [150, 185, 60, 1] : [225, 228, 228, 1]);
+    this.lines = this.lines.filter(l => this.t - l.at < 5800).slice(0, 6);
+    this.lines.forEach((l, k) => {
+      const a = Math.max(0, 1 - 0.17 * (this.t - l.at) / 1000), S = layout(l.text);
+      text(l.text, "pixel", T0 + Math.round(gw / 2) + 348 - S.w, gh - 153 - 14 * k, [255, 255, 255, a], [0, 0, 0, 0.35 * a]);
+    });
+  }
+  /** Part of the picture: every pixel is a mix of the game's pixels around
+   *  it, the way graphics cards scale. */
+  get([x0, y0, w, h]) {
+    const { s, sx, mx, by, gw, gh, S, tex, over, pan } = this, d = new Uint8ClampedArray(w * h * 4);
+    const cover = (n, from) => Array.from({ length: n }, (_, i) => { const u = from(i), k = Math.floor(u); return u > k ? [[k, 1 - u + k], [k + 1, u - k]] : [[k, 1]]; });
+    const X = cover(w, i => (x0 + i + 0.5 - mx) / sx + gw / 2 - 0.5), Y = cover(h, i => (y0 + i + 0.5 - by) / s + gh - 0.5);
+    // the game's own pixels first
+    const gx0 = X[0][0][0], gy0 = Y[0][0][0], GW = X.at(-1).at(-1)[0] - gx0 + 1, GH = Y.at(-1).at(-1)[0] - gy0 + 1, G = new Float32Array(GW * GH * 3), mod = v => ((v % S) + S) % S;
+    for (let y = 0, i = 0; y < GH; y++) for (let x = 0; x < GW; x++, i += 3) {
+      const t = (mod((y + gy0) * 3 >> 1) * S + mod(x + gx0 + pan)) * 3, o = over.get((y + gy0) * 8192 + x + gx0);
+      for (let c = 0; c < 3; c++) G[i + c] = o ? tex[t + c] + (o[c] - tex[t + c]) * o[3] : tex[t + c];
+    }
+    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
+      let r = 0, g = 0, b = 0;
+      for (const [gy, fy] of Y[y]) for (const [gx, fx] of X[x]) { const f = fx * fy, k = ((gy - gy0) * GW + gx - gx0) * 3; r += f * G[k]; g += f * G[k + 1]; b += f * G[k + 2]; }
+      d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255;
+    }
+    return { w, h, data: d };
+  }
+}
+/** Play some seconds of it to a session, `fps` pictures a second. */
+function play(size, { secs = 36, fps = 8, seed = 5, list = ITEMS } = {}) {
+  const game = new Game(size), s = new Session(), rand = random(seed), t0 = 1e12;
+  s.feed.names.setItems(list); s.start(t0); s.pace = () => Infinity;     // (however slow this computer)
+  let next = 9000, first = true;
+  for (let i = 1; i <= secs * fps; i++) {
+    game.t = i * 1000 / fps; game.pan += rand() < 0.5 ? 3 : 0;
+    if (first && game.t > 5000) { first = false; game.kill(10); }        // (then there's something to find the messages by)
+    if (game.t >= next && game.t < secs * 1000 - 5000) {
+      next = game.t + 200 + rand() * 1500;
+      const n = 1 + Math.floor(rand() * 2.5);
+      for (let k = 0; k < n; k++) { const r = rand(); if (r < 0.4) game.kill(20 + Math.floor(rand() * 200)); else if (r < 0.7) game.meso(1 + Math.floor(rand() * 180)); else game.item(ITEMS[Math.floor(rand() * ITEMS.length)], rand() < 0.15 ? 2 + Math.floor(rand() * 12) : 1); }
+    }
+    game.paint();
+    s.look(t0 + game.t, { w: size.W, h: size.H, get: box => game.get(box) });
+  }
+  return { game, s };
+}
+const sizes = {
+  "1366x768 filling a 1392-pixel-high window": { gw: 1366, gh: 768, s: 1.8125, W: 2560, H: 1392 },
+  "1920x1200 on a 1080p screen": { gw: 1920, gh: 1200, s: 0.9, W: 1920, H: 1080 },
+  "1280x720, pixel for pixel": { gw: 1280, gh: 720, s: 1, W: 1280, H: 720 },
+  "a stream in part of the picture": { gw: 1366, gh: 768, s: 0.83, W: 1600, H: 900, mx: 860, by: 740 },
+  "an unusual width (bigger UI)": { gw: 1536, gh: 864, s: 1.25, W: 1920, H: 1080 },
+  "4:3 stretched over a wide screen": { gw: 1024, gh: 768, s: 1080 / 768, sx: 1920 / 1024, W: 1920, H: 1080 },
+};
+for (const [name, size] of Object.entries(sizes)) {
+  const { game, s } = play(size), got = Object.fromEntries(s.lootList().map(e => [e.name, e.count])), ok = Object.keys({ ...got, ...game.items }).every(k => got[k] === game.items[k]);
+  const miss = Object.keys({ ...got, ...game.items }).filter(k => got[k] !== game.items[k]).map(k => `${k} ${got[k] || 0}/${game.items[k] || 0}`);
+  check(`${name}: mesos ${s.mesoGained}/${game.mesos}, EXP ${s.gained()}/${game.gained}, items ${s.itemsSeen}/${Object.values(game.items).reduce((a, b) => a + b, 0)}${miss.length ? ` (${miss.join(", ")})` : ""}`, s.mesoGained === game.mesos && s.gained() === game.gained && ok && s.currentLevel() === 55);
+}
 {
-  const s = new E.Session(null, { feedReader: {} });
-  s.mesoLineAt = 1000; s.invHeld.push({ at: 2000, d: 37 }); s.settleInv(2000);          // a pickup
-  s.invHeld.push({ at: 60000, d: 5200 }); s.settleInv(61000);                           // waiting
-  const waiting = s.invHeld.length === 1 && s.mesoGained === 37;
-  s.settleInv(63500);                                                                   // a sale
-  s.invHeld.push({ at: 64000, d: 800 }); s.settleInv(67500);                            // another
-  s.invHeld.push({ at: 90000, d: 25 }); s.mesoLineAt = 91000; s.settleInv(91000);       // message after
-  const noFeed = new E.Session(null); noFeed.invHeld.push({ at: 0, d: 500 }); noFeed.settleInv(0);
-  // a rise far beyond the pickups seen: the total was misread before
-  const s3 = new E.Session(null, { feedReader: {} });
-  s3.mesoLineAt = 1000; s3.feedMesoLog = [[1000, 104], [1500, 98]];
-  s3.invHeld.push({ at: 2000, d: 94142 }, { at: 2000, d: 202 }); s3.settleInv(2000);
-  check(`a rise far beyond the pickups seen is left out (counted ${s3.mesoGained})`, s3.mesoGained === 202);
-  check(`shop sales left out of mesos (gained ${s.mesoGained}, sold ${s.mesoSold})`,
-    waiting && s.mesoGained === 62 && s.mesoSold === 6000 && s.events.filter(e => /no pickup/.test(e.text)).length === 1
-    && noFeed.mesoGained === 500);
+  // items that aren't on the list go by the name shown (a cut-off name as it's cut)
+  const { game, s } = play(sizes["1280x720, pixel for pixel"], { list: ITEMS.slice(0, 3), seed: 11 }), got = s.lootList();
+  const right = got.filter(e => Object.keys(game.items).some(n => shownName(n) === e.name || n === e.name)).length;
+  check(`items not on the list are read letter by letter (${right} of ${got.length} names right)`, right >= 0.8 * got.length && got.length >= 0.8 * Object.keys(game.items).length && s.itemsSeen === Object.values(game.items).reduce((a, b) => a + b, 0));
+}
+{
+  // Changing maps: the screen goes black, and the same lines come back.
+  const size = sizes["1280x720, pixel for pixel"], game = new Game(size), s = new Session(), t0 = 1e12;
+  s.feed.names.setItems(ITEMS); s.start(t0); s.pace = () => Infinity;
+  for (let i = 1; i <= 100; i++) {
+    game.t = i * 125;
+    if (i === 24) game.kill(50);
+    if (i === 48) { game.meso(77); game.meso(77); game.item(ITEMS[6]); }
+    game.paint();
+    const black = i > 56 && i < 62;
+    s.look(t0 + game.t, { w: size.W, h: size.H, get: box => { const p = game.get(box); if (black) p.data.fill(2); return p; } });
+  }
+  check(`lines seen again after a map change count once (mesos ${s.mesoGained}, items ${s.itemsSeen})`, s.mesoGained === 154 && s.itemsSeen === 1);
+}
+check("names: a near miss is the item on the list", (() => { const n = new ItemNames(); n.setItems(ITEMS); return n.closest("Stirqe Wing", "Etc")?.name === "Stirge Wing" && n.closest("Codex Page", "Etc") === null; })() && alikeNames("Egg", "Egg") === 1);
+{
+  // the inventory's meso field: white, with a gold coin beside it
+  const w = 400, h = 120, d = new Uint8ClampedArray(w * h * 4).fill(90), put = (x, y, c) => d.set([...c, 255], (y * w + x) * 4);
+  for (let y = 50; y < 64; y++) { for (let x = 120; x < 270; x++) put(x, y, [252, 252, 252]); for (let x = 100; x < 116; x++) put(x, y, [240, 190, 40]); }
+  check("finds the inventory's meso field", JSON.stringify(mesoFields({ w, h, data: d })) === "[[122,51,146,12]]");
 }
 console.log(fail ? `RESULT: FAIL (${fail})` : "RESULT: PASS");
 process.exit(fail ? 1 : 0);

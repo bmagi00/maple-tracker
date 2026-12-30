@@ -1,29 +1,32 @@
 // Maple Tracker - the page. Captures a shared window (or a video file),
-// hands frames to the engine twice a second, and shows the numbers.
-import { DigitReader, Session, LootMatcher, MapMatcher, LOOT_TYPES, atlasRenderer, crop, expToNext } from "./engine.js?v=__VERSION__";
-import { GLYPHS } from "./glyphs.js?v=__VERSION__";
+// hands its pictures to the engine, and shows the numbers.
+import { DigitReader, Session, LOOT_TYPES, expToNext } from "./engine.js?v=__VERSION__";
 import { SEEDS } from "./seeds.js?v=__VERSION__";
 import { MESO_SEEDS } from "./seeds-meso.js?v=__VERSION__";
-import { FEED_SEEDS } from "./seeds-feed.js?v=__VERSION__";
 
 const $ = id => document.getElementById(id);
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode: fine */ } },
 };
+/** Set an element's text, if it's different (setting it anyway makes the
+ *  browser lay it out again). */
+const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+/** The same, the first part in bold. */
+const putStrong = (el, strong, rest) => {
+  if (el.textContent === strong + rest) return;
+  el.replaceChildren(...(strong ? [Object.assign(document.createElement("strong"), { textContent: strong })] : []), rest);
+};
 const fmt = n => n === null || n === undefined || Number.isNaN(n) ? "–" : Math.round(n).toLocaleString();
 const hms = s => { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
 
 // ---------------------------------------------------------------- engine
-const hudReader = new DigitReader(SEEDS, store.get("mt.learned.hud", {}));
 const mesoSeeds = {};
 for (const src of [MESO_SEEDS, SEEDS]) for (const [c, v] of Object.entries(src)) (mesoSeeds[c] ||= []).push(...v);
-const mesoReader = new DigitReader(mesoSeeds, store.get("mt.learned.meso", {}));
-const session = new Session(hudReader, {
+const session = new Session(new DigitReader(SEEDS), {
   level: store.get("mt.level", null),
   onLevel: lv => store.set("mt.level", lv),
-  mesoReader,
-  feedReader: new DigitReader(FEED_SEEDS),
+  mesoReader: new DigitReader(mesoSeeds),
 });
 
 // ------------------------------------------------------------ item names
@@ -31,25 +34,39 @@ const session = new Session(hudReader, {
 // maplestory.io, fetched by your browser and kept for a week.
 const ITEMS_KEY = "mt.items.v1", ITEMS_URL = "https://maplestory.io/api/MCW/1/item";
 const iconUrl = id => `https://maplestory.io/api/MCW/1/item/${id}/icon`;
-/** Draw text the way the game does (12px Arial; bold for the map name),
- *  from pictures of each letter: the same on every computer. */
-const renderText = atlasRenderer(GLYPHS);
 // Items new in a game patch that maplestory.io's list doesn't have yet
-// (their names as the game shows them, and the kind in brackets). Once
-// the list has an item, its entry there (with the icon) is used instead.
+// (their names as the game shows them, by kind). Once the list has an item,
+// its entry there (with the icon) is used instead. An item that's on neither
+// goes by the name its message shows.
 const EXTRA_ITEMS = [
   // Thanksgiving event, November 2026 patch
   ["Pumpkin Piece", "Etc"], ["Pie Flour", "Etc"], ["Turkey Egg", "Use"], ["Milk Jug", "Etc"],
-  ["Pumpkin Pie", "Use"], ["Roasted Turkey", "Use"],
+  ["Pumpkin Pie", "Use"], ["Roasted Turkey", "Use"], ["Cranberry Sauce", "Use"],
   // quest item ("No Questions Asked")
   ["Alston's Ledger Page", "Etc"],
-  ["Cranberry Sauce", "Use"],
+  // Maplemas and the new regions, December 2026 patch
+  ["Overdue Storybook", "Etc"], ["Faded Spell Scroll", "Etc"], ["Codex Page", "Etc"], ["Sea Lark Recipe Card", "Etc"],
+  ["K&B Chowder Sample", "Etc"], ["Rael's Spice Note", "Etc"], ["Chef's Letter", "Etc"], ["Life-Touched Kindling", "Etc"],
+  ["Shane's Stew Recipe", "Etc"], ["Estelle's Spicy Mushroom Sauce", "Etc"], ["Worn Leather Bracer", "Etc"], ["Kirdan's Unsent Letter", "Etc"],
+  ["Crested Leather Bracer", "Etc"], ["Parade Invitation", "Etc"], ["Natalie's Spare Glasses", "Etc"], ["Jenny's Storage Ticket", "Etc"],
+  ["Blackened Bluebell", "Etc"], ["Glowing Pollen", "Etc"], ["Tamed Rudolph", "Etc"], ["Torr's Antlers", "Etc"],
+  ["Delicious Snowball", "Etc"], ["Magic Christmas Socks", "Etc"], ["Cliff's Gift Box", "Etc"], ["Red-Nose Gift Box", "Etc"],
+  ["Blessing of the Shining Flower", "Use"], ["Hot Chocolate", "Use"], ["Christmas Candy", "Use"], ["Gingerbread Man Cookie", "Use"],
+  ["Gingerbread Woman Cookie", "Use"], ["Maplemas Ham", "Use"], ["Snow Cake Piece", "Use"], ["Hot Coffee", "Use"],
+  ["Amazing Hot Chocolate", "Use"], ["Roasted Chestnut", "Use"], ["Roasted Sweet Potato", "Use"], ["Alaskan Ice Candy", "Use"],
+  ["Happy New Year! Buff", "Use"], ["Snowman Transformation", "Use"], ["Cliff's Magic Cane", "Use"], ["Winter Box", "Use"],
+  ["Maplemas Furniture Box", "Use"], ["Maple Claws' Gift Box", "Use"], ["Mysterious Love Letter", "Use"], ["Small Firework", "Use"],
+  ["Big Firework", "Use"], ["Green Christmas Recharger Chair Exchange Coupon", "Use"], ["Red Christmas Recharger Chair Exchange Coupon", "Use"],
+  ["Christmas Tree Exchange Coupon", "Use"], ["Snowman Exchange Coupon", "Use"],
+  ["Blossom Antennae", "Equip"], ["Moonlight Antennae", "Equip"], ["Sprout Antennae", "Equip"], ["Moss Antennae", "Equip"],
+  ["Rudolph's Horn", "Equip"], ["Firefly Earrings", "Equip"], ["Manhole Cover", "Equip"], ["Kaiser", "Equip"], ["Iron Truncheon", "Equip"],
+  ["Bardiche", "Equip"], ["Spiked Mace", "Equip"], ["Heavenpiercer", "Equip"], ["Ascetic Path", "Equip"],
+  ["Sky Snowboard", "Equip"], ["Aqua Snowboard", "Equip"], ["Silver Snowboard", "Equip"],
 ];
 function useItems(list) {
   const items = list.map(([id, name, t]) => ({ id, name, type: LOOT_TYPES[t] })), have = new Set(items.map(it => it.name));
   for (const [name, type] of EXTRA_ITEMS) if (!have.has(name)) items.push({ id: null, name, type });
-  lootMatcher.setItems(items);
-  lootWorker?.postMessage({ items });
+  session.feed.names.setItems(items);
 }
 async function loadItems() {
   const cached = store.get(ITEMS_KEY, null);
@@ -69,14 +86,12 @@ async function loadItems() {
     }
     store.set(ITEMS_KEY, { at: Date.now(), list });
     useItems(list);
-  } catch { /* offline or blocked: items count as "Unknown item" */ }
+  } catch { /* offline or blocked: items go by the names their messages show */ }
 }
 
-// Map names (street and map) for reading the minimap, and what has
-// dropped on each map before (kept in this browser).
-const MAPS_KEY = "mt.maps.v1", MAPS_URL = "https://maplestory.io/api/MCW/1/map", MAP_LOOT_KEY = "mt.mapLoot";
-session.mapMemory = store.get(MAP_LOOT_KEY, {});
-function useMaps(list) { mapMatcher.setMaps(list.map(([id, street, name]) => ({ id, street, name }))); }
+// Map names (street and map) for reading the minimap.
+const MAPS_KEY = "mt.maps.v1", MAPS_URL = "https://maplestory.io/api/MCW/1/map";
+function useMaps(list) { session.maps.setMaps(list.map(([id, street, name]) => ({ id, street, name }))); }
 async function loadMaps() {
   const cached = store.get(MAPS_KEY, null);
   if (cached) useMaps(cached.list);
@@ -92,54 +107,33 @@ async function loadMaps() {
     if (!list.length) throw new Error("no maps");
     store.set(MAPS_KEY, { at: Date.now(), list });
     useMaps(list);
-  } catch { /* offline or blocked: loot is remembered per session only */ }
+  } catch { /* offline or blocked: the map stays unknown */ }
 }
-const lootMatcher = session.lootMatcher = new LootMatcher(renderText);
-// Items are named in a worker, so reading the screen never stops for it.
-// If the worker can't start (or fails), naming happens here as before.
-const lootWorker = (() => {
-  try {
-    const w = globalThis.LOOT_WORKER_SRC     // (test builds: everything in one file)
-      ? new Worker(URL.createObjectURL(new Blob([globalThis.LOOT_WORKER_SRC], { type: "text/javascript" })))
-      : new Worker(new URL("./loot-worker.js?v=__VERSION__", import.meta.url), { type: "module" });
-    const waiting = new Map(); let next = 1;
-    const fail = () => { session.lootAsk = null; for (const f of waiting.values()) f.reject(); waiting.clear(); };
-    w.onmessage = ({ data }) => {
-      const f = waiting.get(data.id); waiting.delete(data.id);
-      if (f) data.error ? f.reject(new Error(data.error)) : f.resolve(data.r);
-    };
-    w.onerror = fail;
-    session.lootAsk = (looks, known, kRef, kSure) => new Promise((resolve, reject) => {
-      const id = next++; waiting.set(id, { resolve, reject });
-      w.postMessage({ id, looks: looks.map(l => ({ n: l.n, cols: l.cols })), known, kRef, kSure });
-    });
-    return w;
-  } catch { return null; }
-})();
-const mapMatcher = session.mapMatcher = new MapMatcher(renderText, t => renderText.measure(t, true));
-function saveMapMemory() {
-  if (!session.mapMemoryDirty) return;
-  session.mapMemoryDirty = false;
-  store.set(MAP_LOOT_KEY, session.mapMemory);
-}
+// (kept by earlier versions, not needed any more)
+for (const k of ["mt.mapLoot", "mt.learned.hud", "mt.learned.meso"]) try { localStorage.removeItem(k); } catch { /* fine */ }
 
 // -------------------------------------------------------- saved sessions
-const SESS_KEY = "mt.sessions";
-let saved = store.get(SESS_KEY, []);
+// The session going on is saved by itself every 15 seconds, so little is lost
+// if the tab closes; it joins the others when it's paused or over, or the
+// next time the page opens.
+const SESS_KEY = "mt.sessions", NOW_KEY = "mt.session.now";
+const joined = (list, r) => (r ? [r, ...list.filter(s => s.id !== r.id)].sort((a, b) => b.start - a.start).slice(0, 500) : list);
+const left = store.get(NOW_KEY, null);         // (one the last page couldn't finish)
+let saved = joined(store.get(SESS_KEY, []), left);
+if (left) { store.set(SESS_KEY, saved); store.set(NOW_KEY, null); }
 let lastSessionSave = 0;
-/** Save (or update) the current session in the history. */
-function saveCurrent() {
-  saveMapMemory();
+/** Save the current session. */
+function saveCurrent({ done = true } = {}) {
   const r = session.record();
   lastSessionSave = Date.now();
   if (!r || r.played < 30) return;
-  const i = saved.findIndex(s => s.id === r.id);
-  if (i >= 0) saved[i] = r; else saved.unshift(r);
-  saved = saved.slice(0, 500);
-  store.set(SESS_KEY, saved);
+  store.set(NOW_KEY, r);
+  if (!done) return;
+  saved = joined(store.get(SESS_KEY, saved), r);     // (another tab may have added some)
+  store.set(SESS_KEY, saved); store.set(NOW_KEY, null);
   renderSessions();
 }
-addEventListener("pagehide", saveCurrent);
+addEventListener("pagehide", () => saveCurrent());
 
 // ------------------------------------------------------- loot on or off
 // Off for someone's first session (less to take in, less work for the
@@ -152,12 +146,11 @@ function applyLoot() {
   $("loot-on").checked = on;
   $("loot").classList.toggle("off", !on);
   $("loot-off").hidden = on;
-  if (!on) session.lootPending = [];
   if (on && !lootLoaded) { lootLoaded = true; loadItems(); loadMaps(); }   // (the item list is only fetched when wanted)
 }
 $("loot-on").onchange = e => { store.set(LOOT_ON_KEY, e.target.checked); applyLoot(); };
 applyLoot();
-document.addEventListener("visibilitychange", () => { if (document.hidden) saveCurrent(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) saveCurrent({ done: false }); });
 
 const compact = n => {
   if (n === null || n === undefined) return "–";
@@ -172,47 +165,64 @@ const dayText = t => new Date(t).toLocaleString(undefined, { month: "short", day
 const levelText = s => !s.levelStart && !s.levelEnd ? "–"
   : s.levelEnd && s.levelStart && s.levelEnd !== s.levelStart ? `${s.levelStart} → ${s.levelEnd}` : String(s.levelEnd || s.levelStart);
 
-function renderSessions() {
+/** One session as a row of the table. */
+function sessionRow(s, best) {
+  const tr = document.createElement("tr");
+  if (s.current) tr.className = "current";
+  const hrs = s.played / 3600;
+  const expTxt = s.exp !== null ? `+${compact(s.exp)}` : s.pctGained !== null ? `+${s.pctGained}%` : "–";
+  const cells = [
+    [dayText(s.start), ""], [playedText(s.played), ""], [levelText(s), ""],
+    [expTxt, "num exp-cell"], [s.exp !== null && hrs > 0 ? compact(s.exp / hrs) : "–", "num"],
+    [s.mesos !== null ? `+${compact(s.mesos)}` : "–", "num meso-cell"],
+    [s.mesos !== null && hrs > 0 ? compact(s.mesos / hrs) : "–", "num"],
+    [s.loot?.length ? String(s.loot.reduce((a, e) => a + e[1], 0)) : "–", "num"],
+  ];
+  for (const [text, cls] of cells) { const td = document.createElement("td"); td.textContent = text; if (cls) td.className = cls; tr.append(td); }
+  if (s.loot?.length) tr.children[7].title = s.loot.slice(0, 12).map(([name, n]) => `${n} × ${name}`).join("\n");
+  const tag = (td, cls, text) => td.append(Object.assign(document.createElement("span"), { className: `tag ${cls}`, textContent: text }));
+  if (s.current) tag(tr.children[0], "now", "Now");
+  if (best && s.id === best) tag(tr.children[4], "best", "Best");
+  const td = document.createElement("td");
+  if (!s.current) {
+    const del = Object.assign(document.createElement("button"), { className: "del", type: "button", textContent: "✕", title: "Delete this session" });
+    del.setAttribute("aria-label", `Delete the session from ${dayText(s.start)}`);
+    del.onclick = () => { saved = saved.filter(x => x.id !== s.id); store.set(SESS_KEY, saved); renderSessions(); };
+    td.append(del);
+  }
+  tr.append(td);
+  return tr;
+}
+/** The rows of the table: the session going on, then the saved ones. */
+function sessionRows() {
   const cur = session.record();
-  const rows = [...(cur && cur.played >= 30 ? [{ ...cur, current: true }] : []), ...saved.filter(s => !cur || s.id !== cur.id)];
-  const body = $("sessions-body");
+  return [...(cur && cur.played >= 30 ? [{ ...cur, current: true }] : []), ...saved.filter(s => !cur || s.id !== cur.id)];
+}
+function bestOf(rows) {
   // best EXP/hr among sessions long enough for the rate to mean something
   const rated = rows.filter(s => s.exp !== null && s.played >= 300);
-  const best = rated.length > 1 ? rated.reduce((b, s) => s.exp / s.played > b.exp / b.played ? s : b) : null;
-  body.replaceChildren(...rows.map(s => {
-    const tr = document.createElement("tr");
-    if (s.current) tr.className = "current";
-    const hrs = s.played / 3600;
-    const expTxt = s.exp !== null ? `+${compact(s.exp)}` : s.pctGained !== null ? `+${s.pctGained}%` : "–";
-    const cells = [
-      [dayText(s.start), ""], [playedText(s.played), ""], [levelText(s), ""],
-      [expTxt, "num exp-cell"], [s.exp !== null && hrs > 0 ? compact(s.exp / hrs) : "–", "num"],
-      [s.mesos !== null ? `+${compact(s.mesos)}` : "–", "num meso-cell"],
-      [s.mesos !== null && hrs > 0 ? compact(s.mesos / hrs) : "–", "num"],
-      [s.loot?.length ? String(s.loot.reduce((a, e) => a + e[1], 0)) : "–", "num"],
-    ];
-    for (const [text, cls] of cells) { const td = document.createElement("td"); td.textContent = text; if (cls) td.className = cls; tr.append(td); }
-    if (s.loot?.length) tr.children[7].title = s.loot.slice(0, 12).map(([name, n]) => `${n} × ${name}`).join("\n");
-    const tag = (td, cls, text) => td.append(Object.assign(document.createElement("span"), { className: `tag ${cls}`, textContent: text }));
-    if (s.current) tag(tr.children[0], "now", "Now");
-    if (best && s.id === best.id) tag(tr.children[4], "best", "Best");
-    const td = document.createElement("td");
-    if (!s.current) {
-      const del = Object.assign(document.createElement("button"), { className: "del", type: "button", textContent: "✕", title: "Delete this session" });
-      del.setAttribute("aria-label", `Delete the session from ${dayText(s.start)}`);
-      del.onclick = () => { saved = saved.filter(x => x.id !== s.id); store.set(SESS_KEY, saved); renderSessions(); };
-      td.append(del);
-    }
-    tr.append(td);
-    return tr;
-  }));
+  return rated.length > 1 ? rated.reduce((b, s) => s.exp / s.played > b.exp / b.played ? s : b).id : null;
+}
+let sessionsDrawn = null;
+function renderSessions() {
+  const rows = sessionRows(), best = bestOf(rows);
+  $("sessions-body").replaceChildren(...rows.map(s => sessionRow(s, best)));
   $("sessions-table").hidden = !rows.length;
   $("sessions-empty").hidden = !!rows.length;
-  const played = rows.reduce((a, s) => a + s.played, 0), exp = rows.reduce((a, s) => a + (s.exp || 0), 0);
-  const mesos = rows.reduce((a, s) => a + (s.mesos || 0), 0);
-  $("totals").textContent = rows.length
-    ? `${rows.length} session${rows.length > 1 ? "s" : ""}, ${playedText(played)} played, ${compact(exp)} EXP, ${compact(mesos)} mesos`
-    : "";
+  sessionsDrawn = { best, now: !!rows[0]?.current };
+  renderTotals(rows);
+}
+function renderTotals(rows) {
+  const sum = k => rows.reduce((a, s) => a + (s[k] || 0), 0);
+  put($("totals"), rows.length ? `${rows.length} session${rows.length > 1 ? "s" : ""}, ${playedText(sum("played"))} played, ${compact(sum("exp"))} EXP, ${compact(sum("mesos"))} mesos` : "");
+}
+/** Keep the row of the session going on up to date (the others don't change). */
+function refreshSessions() {
+  const rows = sessionRows(), best = bestOf(rows);
+  if (!sessionsDrawn || best !== sessionsDrawn.best || !!rows[0]?.current !== sessionsDrawn.now) { renderSessions(); return; }
+  if (!sessionsDrawn.now) return;
+  $("sessions-body").firstChild.replaceWith(sessionRow(rows[0], best));
+  renderTotals(rows);
 }
 
 // cumulative EXP and mesos over the session, for the small charts under the rates
@@ -270,8 +280,18 @@ function renderLog() {
 // ---------------------------------------------------------------- capture
 const video = $("video"), work = $("work");
 const wctx = work.getContext("2d", { willReadFrequently: true });
-let stream = null, track = null, imageCapture = null, source = null, captureFull = false;
-const CAPTURE_FPS = 10;
+let stream = null, track = null, source = null, captureFull = false, following = false, lastPicture = 0;
+// Pictures a second. Lines stay on screen for a few seconds, so this is
+// plenty, and taking more costs the game too.
+const CAPTURE_FPS = 8;
+/** Can the browser copy just a part of a picture, as RGBA? (Chrome, Edge) */
+const COPIES = (() => {
+  try {
+    const f = new VideoFrame(new Uint8Array(24), { format: "I420", codedWidth: 4, codedHeight: 4, timestamp: 0 }), ok = f.allocationSize({ format: "RGBA" }) === 64;
+    f.close();
+    return ok;
+  } catch { return false; }
+})();
 
 async function shareWindow() {
   if (!navigator.mediaDevices?.getDisplayMedia) {
@@ -283,9 +303,7 @@ async function shareWindow() {
     // send half-size pictures, too blurry for the game's small digits.
     // Open the picker on "Window"; browser tabs are refused below.
     const opts = { audio: false, selfBrowserSurface: "exclude", surfaceSwitching: "include", preferCurrentTab: false };
-    // Ten pictures a second is what the tracker reads; a little headroom so
-    // a fresh one is never far off. No more: capturing costs the game too.
-    const vopts = { frameRate: { ideal: CAPTURE_FPS, max: 15 }, displaySurface: "window" };
+    const vopts = { frameRate: { ideal: CAPTURE_FPS, max: CAPTURE_FPS }, displaySurface: "window" };
     let s;
     try { s = await navigator.mediaDevices.getDisplayMedia({ ...opts, video: { ...vopts, resizeMode: "none" } }); captureFull = true; }
     catch (e) {
@@ -301,9 +319,9 @@ async function shareWindow() {
     stopSource();
     stream = s; track = s.getVideoTracks()[0];
     track.addEventListener("ended", () => { stopSource(); session.stop(); saveCurrent(); render(); });
-    imageCapture = "ImageCapture" in window ? new ImageCapture(track) : null;
-    video.srcObject = s; await video.play();
-    source = "window";
+    source = "window"; lastPicture = Date.now();
+    if (COPIES && "MediaStreamTrackProcessor" in window) follow(track);
+    else { video.srcObject = s; await video.play(); }
     begin();
   } catch (e) {
     if (e?.name !== "NotAllowedError") showStatus(`Couldn't share: ${e?.message || e}`, true);
@@ -321,7 +339,8 @@ async function openVideo(file) {
 
 function stopSource() {
   if (stream) stream.getTracks().forEach(t => t.stop());
-  stream = track = imageCapture = null; source = null;
+  if (video.srcObject) { video.pause(); video.srcObject = null; }
+  stream = track = null; source = null; following = false;
   $("share").textContent = "Share game window";
   $("stop").hidden = true;
 }
@@ -333,7 +352,7 @@ function stopSharing() {
 }
 
 function begin() {
-  session.relocate(); session.mesoBox = null;
+  session.relocate();
   session.start();
   applyLoot();
   $("share").textContent = "Share a different window";
@@ -341,84 +360,88 @@ function begin() {
   render();
 }
 
-/** The current frame, as something drawImage accepts, with its size. */
-async function currentFrame() {
-  if (imageCapture && track?.readyState === "live") {
-    try { const bmp = await imageCapture.grabFrame(); return { src: bmp, w: bmp.width, h: bmp.height, bitmap: bmp }; }
-    catch { /* fall back to the video element */ }
-  }
-  if (video.readyState >= 2 && video.videoWidth) return { src: video, w: video.videoWidth, h: video.videoHeight };
-  return null;
+/** Read the share's pictures as they come, one at a time (Chrome, Edge).
+ *  If reading one takes long, the ones that came meanwhile are skipped. */
+async function follow(t) {
+  following = true;
+  const reader = new MediaStreamTrackProcessor({ track: t, maxBufferSize: 1 }).readable.getReader();
+  try {
+    for (;;) {
+      const { value: f, done } = await reader.read();
+      if (done) break;
+      try { if (track === t) await read(f, f.visibleRect.width, f.visibleRect.height); } finally { f.close(); }
+    }
+  } catch (e) { console.error(e); }
+  if (track === t && track.readyState === "live") { following = false; video.srcObject = stream; await video.play().catch(() => {}); }     // (then the ordinary way)
 }
-
-function region(frame, box) {
-  const [x, y, w, h] = box || [0, 0, frame.w, frame.h];
-  const bx = Math.max(0, Math.round(x)), by = Math.max(0, Math.round(y));
-  const bw = Math.min(frame.w - bx, Math.round(w)), bh = Math.min(frame.h - by, Math.round(h));
-  if (bw <= 0 || bh <= 0) return null;
-  if (work.width !== bw || work.height !== bh) { work.width = bw; work.height = bh; }
-  wctx.drawImage(frame.src, bx, by, bw, bh, 0, 0, bw, bh);
-  const d = wctx.getImageData(0, 0, bw, bh);
-  return { w: bw, h: bh, data: d.data };
+/** Part of a picture: {w, h, data}, by drawing it. */
+function region(src, W, H, [x, y, w, h]) {
+  x = Math.max(0, Math.round(x)); y = Math.max(0, Math.round(y)); w = Math.min(W - x, Math.round(w)); h = Math.min(H - y, Math.round(h));
+  if (w <= 0 || h <= 0) return null;
+  if (work.width < w || work.height < h) { work.width = Math.max(work.width, w); work.height = Math.max(work.height, h); }
+  wctx.drawImage(src, x, y, w, h, 0, 0, w, h);
+  return { w, h, data: wctx.getImageData(0, 0, w, h).data };
+}
+const spent = { pictures: 0, ms: 0, worst: 0, since: 0, error: "" };   // (for the readings file)
+let lastSees = 0;
+/** Hand a picture to the session. The parts it will want are copied out of
+ *  the picture straight away; anything else it asks for is drawn. */
+async function read(src, W, H) {
+  const now = lastPicture = Date.now();
+  if (!session.running) return;
+  const parts = new Map();
+  if (COPIES && src instanceof VideoFrame) await Promise.all(session.parts(now, W, H).map(async box => {
+    const [x, y, width, height] = box, opts = { rect: { x: x + src.visibleRect.x, y: y + src.visibleRect.y, width, height }, format: "RGBA" };
+    try { const data = new Uint8ClampedArray(width * height * 4); await src.copyTo(data, opts); parts.set(box.join(), { w: width, h: height, data }); } catch { /* drawn, then */ }
+  }));
+  const t = performance.now();
+  // (one picture that goes wrong mustn't stop the tracking)
+  try { session.look(now, { w: W, h: H, get: box => parts.get(box.join()) || region(src, W, H, box) }); }
+  catch (e) { if (!spent.error) console.error(e); spent.error = String(e?.stack || e).slice(0, 300); }
+  const ms = performance.now() - t;
+  if (!spent.pictures++) spent.since = now;
+  spent.ms += ms; spent.worst = Math.max(spent.worst, ms);
+  if (now - lastSees >= 480 && $("trouble").open) { lastSees = now; drawSees(src); }
 }
 
 // A worker keeps time even when this tab is in the background (browsers
 // slow down timers in hidden tabs, but not in workers).
 const metronome = new Worker(URL.createObjectURL(new Blob(
-  ["setInterval(() => postMessage(0), 100);"], { type: "text/javascript" })));
-let busy = false, lastSave = 0, lastFrame = null, lastHudTick = 0, lastSees = 0;
-// Ten times a second: the pickup messages appear and fade within about a
-// second and a half, and a burst can push several off the top in a moment.
-// The HUD and inventory are read twice a second.
+  [`setInterval(() => postMessage(0), ${Math.round(1000 / CAPTURE_FPS)});`], { type: "text/javascript" })));
+let busy = false, lastRender = 0;
 metronome.onmessage = async () => {
   if (busy) return;
   busy = true;
   try {
-    if (session.running && source) {
-      const frame = await currentFrame();
-      if (frame) {
-        lastFrame = { w: frame.w, h: frame.h };
-        const now = Date.now(), get = box => region(frame, box);
-        if (now - lastHudTick >= 480) { lastHudTick = now; session.tick(now, get); }
-        session.tickFeed(now, get);
-        if (now - lastSees >= 480 && $("trouble").open) { lastSees = now; drawSees(frame); }
-        frame.bitmap?.close?.();
-      }
+    // (video files, and browsers that can't hand over the share's pictures)
+    if (session.running && source && !following && video.readyState >= 2 && video.videoWidth) {
+      const f = COPIES ? new VideoFrame(video, { timestamp: 0 }) : video;
+      try { await read(f, video.videoWidth, video.videoHeight); } finally { f.close?.(); }
     }
-    if (session.running && Date.now() - lastSessionSave > 15000) saveCurrent();
-    if (Date.now() - lastSave > 30000) {
-      lastSave = Date.now();
-      if (hudReader.dirty) { store.set("mt.learned.hud", hudReader.learned); hudReader.dirty = false; }
-      if (mesoReader.dirty) { store.set("mt.learned.meso", mesoReader.learned); mesoReader.dirty = false; }
-    }
+    if (session.running && Date.now() - lastSessionSave > 15000) saveCurrent({ done: false });
   } finally {
     busy = false;
-    render();
+    if (Date.now() - lastRender >= 240) render();
   }
 };
 
 // --------------------------------------------------------------- display
-function drawSees(frame) {
-  const last = session.log[session.log.length - 1];
-  for (const [id, box, text] of [["see-exp", session.hud?.exp, last?.text], ["see-meso", session.mesoBox, last?.mesoText],
-                                  ["see-feed", session.feedReader?.box(), null]]) {
+function drawSees(src) {
+  const last = session.log.at(-1);
+  for (const [id, box] of [["see-exp", session.hud.box || session.oldHud?.exp], ["see-meso", session.mesoBox], ["see-feed", session.feed.box]]) {
     const c = $(id), ctx = c.getContext("2d");
     ctx.clearRect(0, 0, c.width, c.height);
     if (!box) continue;
     const [x, y, w, h] = box, k = Math.min(c.width / w, c.height / h);
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(frame.src, x, y, w, h, (c.width - w * k) / 2, (c.height - h * k) / 2, w * k, h * k);
+    ctx.drawImage(src, x, y, w, h, (c.width - w * k) / 2, (c.height - h * k) / 2, w * k, h * k);
   }
-  const expShown = !last ? "–" : last.pct !== ""
-    ? `${last.exp !== "" ? fmt(last.exp) + " " : ""}[${Number(last.pct).toFixed(2)}%]`
+  const expShown = !last ? "–" : last.pct ? `${last.exp !== "" ? fmt(last.exp) + " " : ""}[${Number(last.pct).toFixed(2)}%]`
     : last.text ? `not sure yet (reads “${last.text}”)` : (session.miss || "not found");
-  const mesoShown = !last ? "–" : last.meso !== "" ? fmt(last.meso)
-    : last.mesoText ? `not sure yet (reads “${last.mesoText}”)` : "inventory not visible";
-  $("see-exp-text").textContent = `EXP: ${expShown}`;
-  $("see-meso-text").textContent = `Mesos: ${mesoShown}`;
-  const obs = session.feedObs || [];
-  $("see-feed-text").textContent = !session.feedReader?.anchor ? "Pickup messages: not found yet"
-    : `Pickup messages: ${obs.length ? obs.slice().sort((a, b) => b.slot - a.slot).map(o => o.type === "other" ? "?" : `${o.type} ${o.value ?? "?"}`).join(", ") : "none on screen"}`;
+  const mesoShown = !last ? "–" : last.meso ? fmt(last.meso) : last.mesoText ? `not sure yet (reads “${last.mesoText}”)` : "inventory not visible";
+  put($("see-exp-text"), `EXP: ${expShown}`);
+  put($("see-meso-text"), `Mesos: ${mesoShown}`);
+  put($("see-feed-text"), !session.feed.spot ? "Pickup messages: not found yet" : `Pickup messages: ${session.messages().join(", ") || "none on screen"}`);
 }
 
 let statusOverride = null, searchingSince = null;
@@ -426,6 +449,7 @@ function showStatus(msg, warn = false) { statusOverride = { msg, warn, until: Da
 
 let pip = null;
 function render() {
+  lastRender = Date.now();
   const s = session.snapshot();
   // HUD block
   const tiles = $("lv-tiles");
@@ -435,36 +459,36 @@ function render() {
     tiles.replaceChildren(...[...lvText].map(ch => Object.assign(document.createElement("span"), { className: "tile", textContent: ch })));
   }
   const pctEl = $("pct");
-  if (s.pct !== null) { pctEl.textContent = `${s.pct.toFixed(2)}%`; pctEl.classList.add("live"); }
-  else { pctEl.textContent = s.status === "searching" ? "getting ready…" : "waiting for the game"; pctEl.classList.remove("live"); }
-  $("gauge-fill").style.width = `${s.pct ?? 0}%`;
-  $("gauge-bar").setAttribute("aria-valuenow", s.pct ?? 0);
+  if (s.pct !== null) { put(pctEl, `${s.pct.toFixed(2)}%`); pctEl.classList.add("live"); }
+  else { put(pctEl, s.status === "searching" ? "getting ready…" : "waiting for the game"); pctEl.classList.remove("live"); }
+  const bar = $("gauge-bar"), at = String(s.pct ?? 0);
+  if (bar.getAttribute("aria-valuenow") !== at) { bar.setAttribute("aria-valuenow", at); $("gauge-fill").style.width = `${at}%`; }
   const eta = $("eta");
-  if (s.eta) { eta.textContent = `Next level in ${hms(s.eta)}${s.level ? ` (${fmt(expToNext(s.level) * (1 - s.pct / 100))} EXP to go)` : ""}`; eta.classList.add("live"); }
-  else if (s.needsLevel) { eta.textContent = "Your HUD shows only the %. Set your level to see EXP."; eta.classList.remove("live"); }
-  else if (!source) { eta.textContent = "Share the window that shows the game, and keep its bottom bar visible."; eta.classList.remove("live"); }
-  else if (s.status === "searching") { eta.textContent = "Calibrating…"; eta.classList.remove("live"); }
-  else { eta.textContent = "Working out your pace…"; eta.classList.remove("live"); }
+  if (s.eta) { put(eta, `Next level in ${hms(s.eta)}${s.level ? ` (${fmt(expToNext(s.level) * (1 - s.pct / 100))} EXP to go)` : ""}`); eta.classList.add("live"); }
+  else if (s.needsLevel) { put(eta, "Your HUD shows only the %. Set your level to see EXP."); eta.classList.remove("live"); }
+  else if (!source) { put(eta, "Share the window that shows the game, and keep its bottom bar visible."); eta.classList.remove("live"); }
+  else if (s.status === "searching") { put(eta, "Calibrating…"); eta.classList.remove("live"); }
+  else { put(eta, "Working out your pace…"); eta.classList.remove("live"); }
 
   // rates
   const rateText = (el, v) => {
     const pending = v === null || v === undefined;
-    el.textContent = pending ? (source && s.running ? "Measuring…" : "–") : fmt(v);
+    put(el, pending ? (source && s.running ? "Measuring…" : "–") : fmt(v));
     el.classList.toggle("pending", pending);
   };
   rateText($("exp-hr"), s.expHr);
-  $("exp-now").textContent = s.nowHr ? `${fmt(s.nowHr)}/hr over the last 5 minutes` : " ";
-  $("exp-total").innerHTML = s.exp !== null ? `<strong>+${fmt(s.exp)}</strong> EXP this session` : (s.needsLevel ? "Set your level to count EXP" : " ");
+  put($("exp-now"), s.nowHr ? `${fmt(s.nowHr)}/hr over the last 5 minutes` : "\u00a0");
+  if (s.exp !== null) putStrong($("exp-total"), `+${fmt(s.exp)}`, " EXP this session");
+  else put($("exp-total"), s.needsLevel ? "Set your level to count EXP" : "\u00a0");
   rateText($("meso-hr"), s.mesoHr);
-  $("meso-now").textContent = s.mesoVisible && s.mesoTotal !== null ? `Total ${fmt(s.mesoTotal)}, read from your inventory`
+  put($("meso-now"), s.mesoVisible && s.mesoTotal !== null ? `Total ${fmt(s.mesoTotal)}, read from your inventory`
     : s.feedActive ? `Counting the pickup messages${s.mesoTotal !== null ? ` (last total seen ${fmt(s.mesoTotal)})` : ""}`
-    : s.mesoTotal !== null ? `Total ${fmt(s.mesoTotal)} (inventory not visible)` : "\u00a0";
-  $("meso-total").innerHTML = s.mesos !== null
-    ? `<strong>+${fmt(s.mesos)}</strong> mesos this session${s.mesoSpent ? `, ${fmt(s.mesoSpent)} spent` : ""}${s.mesoSold ? `, ${fmt(s.mesoSold)} from selling (not counted)` : ""}`
-    : "Pick up some mesos, or open your Item Inventory for your total.";
+    : s.mesoTotal !== null ? `Total ${fmt(s.mesoTotal)} (inventory not visible)` : "\u00a0");
+  if (s.mesos !== null) putStrong($("meso-total"), `+${fmt(s.mesos)}`, ` mesos this session${s.mesoSpent ? `, ${fmt(s.mesoSpent)} spent` : ""}${s.mesoSold ? `, ${fmt(s.mesoSold)} from selling (not counted)` : ""}`);
+  else put($("meso-total"), "Pick up some mesos, or open your Item Inventory for your total.");
 
   // session line
-  $("clock").textContent = hms(s.elapsed);
+  put($("clock"), hms(s.elapsed));
   $("dot").classList.toggle("on", s.running);
   const st = $("status");
   let msg, warn = false;
@@ -482,16 +506,17 @@ function render() {
       ? "Kill some mobs to start tracking. It can take 30 seconds to a minute while it calibrates to MapleStory's heads-up display."
       : "Still calibrating. Check that the screen or window you shared shows the game, including its bottom bar.";
   }
+  else if (source === "window" && Date.now() - lastPicture > 6000) { msg = "No pictures are coming from the shared window. Is it minimized?"; warn = true; }
   else if (s.stale) { msg = "Can't read the EXP right now. Is something covering the bottom bar?"; warn = true; }
   else msg = source === "file" ? "Tracking the video" : "Tracking";
   if (s.status !== "searching") searchingSince = null;
-  st.textContent = msg; st.classList.toggle("warn", warn);
+  put(st, msg); st.classList.toggle("warn", warn);
   const ev = [];
   if (s.levels) ev.push(`${s.levels} level-up${s.levels > 1 ? "s" : ""}`);
   if (s.lost) ev.push(`${fmt(s.lost)} EXP lost to deaths`);
-  $("events").textContent = ev.join(", ");
+  put($("events"), ev.join(", "));
   const tg = $("toggle");
-  tg.disabled = !source; tg.textContent = s.running ? "Pause" : "Resume";
+  tg.disabled = !source; put(tg, s.running ? "Pause" : "Resume");
 
   // prompts
   if (s.needsLevel && !asked.level && !promptOpen) askLevel("Your HUD shows only the EXP percentage. What level is your character? I'll turn % into EXP from here.");
@@ -500,8 +525,9 @@ function render() {
   renderTrail(s);
   renderLoot(s);
   renderLog();
-  if (Date.now() - (render.sessionsAt || 0) > 5000) { render.sessionsAt = Date.now(); renderSessions(); }
-  document.title = s.running && s.expHr ? `${fmt(s.expHr)} EXP/hr · Maple Tracker` : "Maple Tracker";
+  if (Date.now() - (render.sessionsAt || 0) > 5000) { render.sessionsAt = Date.now(); refreshSessions(); }
+  const title = s.running && s.expHr ? `${fmt(s.expHr)} EXP/hr · Maple Tracker` : "Maple Tracker";
+  if (document.title !== title) document.title = title;
   renderPip(s);
 }
 
@@ -536,30 +562,34 @@ function askLevel(label = "What level is your character right now?") {
 }
 // ------------------------------------------------------------------ loot
 let lootDrawn = "";
+const lootRows = new Map();                  // name -> its row, kept so icons don't load again
 function renderLoot(s) {
-  const list = s.loot || [], sig = `${s.map}|` + list.map(e => `${e.name}:${e.count}`).join("|");
+  const list = s.loot, sig = `${s.map}|` + list.map(e => `${e.name}:${e.count}`).join("|");
   if (sig === lootDrawn) return;
   lootDrawn = sig;
   const total = list.reduce((a, e) => a + e.count, 0);
-  $("loot-count").textContent = [s.map, total ? `${total} item${total > 1 ? "s" : ""}` : ""].filter(Boolean).join(", ");
+  put($("loot-count"), [s.map, total ? `${total} item${total > 1 ? "s" : ""}` : ""].filter(Boolean).join(", "));
   $("loot-empty").hidden = !!list.length;
+  for (const name of lootRows.keys()) if (!list.some(e => e.name === name)) lootRows.delete(name);
   $("loot-list").replaceChildren(...list.map(e => {
-    const li = document.createElement("li");
-    const pic = document.createElement("span"); pic.className = "loot-pic";
-    if (e.id) {
-      const img = Object.assign(document.createElement("img"), { src: iconUrl(e.id), alt: "", loading: "lazy", width: 32, height: 32 });
-      img.onerror = () => img.remove();
-      pic.append(img);
-    } else pic.textContent = "?";
-    const name = Object.assign(document.createElement("span"), { className: "loot-name", textContent: e.name });
-    const n = Object.assign(document.createElement("span"), { className: "loot-n", textContent: `×${e.count.toLocaleString()}` });
-    li.append(pic, name, n);
-    return li;
+    let row = lootRows.get(e.name);
+    if (!row || row.id !== e.id) {
+      const li = document.createElement("li"), pic = document.createElement("span"), n = document.createElement("span");
+      pic.className = "loot-pic"; n.className = "loot-n";
+      if (e.id) {
+        const img = Object.assign(document.createElement("img"), { src: iconUrl(e.id), alt: "", loading: "lazy", width: 32, height: 32 });
+        img.onerror = () => img.remove();
+        pic.append(img);
+      } else pic.textContent = "?";
+      li.append(pic, Object.assign(document.createElement("span"), { className: "loot-name", textContent: e.name }), n);
+      lootRows.set(e.name, row = { id: e.id, li, n });
+    }
+    put(row.n, `×${e.count.toLocaleString()}`);
+    return row.li;
   }));
 }
 
 // ---------------------------------------------------------------- pop-out
-// ------------------------------------------------------------ pop-out
 // A small always-on-top window to lay over the game on one screen.
 // Chrome and Edge: a real little page (Document Picture-in-Picture).
 // Elsewhere: the same numbers drawn into a video, shown with the browser's
@@ -604,8 +634,8 @@ function renderPip(s) {
   if (!pip) return;
   const q = k => pip.document.querySelector(`[data-k=${k}]`), t = overlayText(s);
   pip.document.querySelector(".ov").classList.toggle("paused", !s.running);
-  q("exphr").textContent = t.exphr;
-  q("mesohr").textContent = t.mesohr;
+  put(q("exphr"), t.exphr);
+  put(q("mesohr"), t.mesohr);
 }
 
 // Fallback: the overlay drawn on a canvas, streamed into a video, popped
@@ -656,7 +686,7 @@ function toggle() {
  *  paused share costs the game next to nothing. */
 function captureRate(fps) {
   if (source !== "window" || !track?.applyConstraints) return;
-  const c = { frameRate: { ideal: fps, max: fps === CAPTURE_FPS ? 15 : fps } };
+  const c = { frameRate: { ideal: fps, max: fps } };
   if (captureFull) c.resizeMode = "none";
   track.applyConstraints(c).catch(() => {});
 }
@@ -685,7 +715,7 @@ $("sessions-clear").onclick = () => {
   saved = []; store.set(SESS_KEY, saved); renderSessions();
 };
 $("set-level").onclick = () => askLevel();
-$("refind").onclick = () => { session.relocate(); session.mesoBox = null; showStatus("Looking for the HUD again"); };
+$("refind").onclick = () => { session.relocate(); showStatus("Looking for the HUD again"); };
 $("file").onchange = e => { const f = e.target.files[0]; if (f) openVideo(f); e.target.value = ""; };
 $("download").onclick = () => {
   const cols = ["time", "text", "exp", "pct", "decision", "gained", "mesoText", "meso", "mesoDecision", "pickups", "pickupMesos", "note",
@@ -694,12 +724,16 @@ $("download").onclick = () => {
   // Item lines get rows of their own (the latest few hundred, kept only
   // while this tab is open): the name given, what became of it, and a small
   // picture of the line as read, to check the name against.
-  const items = (session.lootLog || []).map(l => ({
+  const items = session.lootLog.map(l => ({
     time: l.time, item: l.name && l.count > 1 ? `${l.name} x${l.count}` : l.name, itemResult: l.verdict,
-    itemDetail: `line seen ${l.born.slice(11, 22)}; looks ${l.looks}; fit ${l.cost}; next best ${l.second} (+${l.margin})${l.countDoubt ? `; stack read as x${l.countDoubt}, not sure: counted 1` : ""}`,
+    itemDetail: `line seen ${l.born.slice(11, 22)}; looks ${l.looks}; there ${l.share}; next best ${l.second || "none"} (by ${l.lead})${l.countDoubt ? `; stack read as x${l.countDoubt}, not sure: counted 1` : ""}`,
     itemPicture: l.pic,
   }));
   const rows = [...session.log, ...items].sort((p, q) => (p.time < q.time ? -1 : p.time > q.time ? 1 : 0));
+  // First a row on how it's running here: which version, and how fast.
+  const secs = (Date.now() - spent.since) / 1000, r = n => Math.round(n * 100) / 100, spot = p => p ? `${Math.round(p.x ?? p.xr)},${Math.round(p.y ?? p.yb)} x${r(p.sy)}` : "not found";
+  rows.unshift({ time: new Date().toISOString(), decision: "info", note: `version __VERSION__; picture ${session.size?.join("x") ?? "none"}; EXP at ${spot(session.hud.spot)}; messages at ${spot(session.feed.spot)}; `
+    + `${COPIES ? "copied" : "drawn"}, ${r(spent.pictures / Math.max(1, secs))} pictures a second, ${r(spent.ms / Math.max(1, spent.pictures))} ms each, at most ${r(spent.worst)} ms; ${navigator.userAgent}${spent.error ? `; error ${spent.error}` : ""}` });
   const csv = [cols.join(","), ...rows.map(r => cols.map(c => esc(r[c])).join(","))].join("\n");
   const a = Object.assign(document.createElement("a"), {
     href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })),
@@ -708,15 +742,20 @@ $("download").onclick = () => {
   a.click(); URL.revokeObjectURL(a.href);
 };
 $("snapshot").onclick = async () => {
-  if (!(lastFrame && source)) { showStatus("Share the game window first.", true); return; }
+  if (!source) { showStatus("Share the game window first.", true); return; }
   // On one screen the page itself covers the game: give time to switch back.
   showStatus("Saving a picture in 5 seconds: switch to the game now.");
   await new Promise(r => setTimeout(r, 5000));
-  const frame = source ? await currentFrame() : null;
-  if (!frame) { showStatus("Share the game window first.", true); return; }
-  const c = document.createElement("canvas"); c.width = frame.w; c.height = frame.h;
-  c.getContext("2d").drawImage(frame.src, 0, 0);
-  frame.bitmap?.close?.();
+  let src = video;
+  if (following) {                           // (a look of our own at the share)
+    const reader = new MediaStreamTrackProcessor({ track, maxBufferSize: 1 }).readable.getReader();
+    src = (await reader.read()).value; reader.cancel().catch(() => {});
+  }
+  const w = src?.codedWidth || src?.videoWidth, h = src?.codedHeight || src?.videoHeight;
+  if (!source || !w) { showStatus("Share the game window first.", true); return; }
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  c.getContext("2d").drawImage(src, 0, 0);
+  src.close?.();
   c.toBlob(b => {
     const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(b), download: "maple-tracker-what-it-sees.png" });
     a.click(); URL.revokeObjectURL(a.href);
