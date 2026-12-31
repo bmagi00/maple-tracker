@@ -34,10 +34,12 @@ check("the line that shows a map change is there at any size", [[2560, 1392], [1
 check("bold letters for map names", drawBold("Forgotten Hollow").w > 90 && drawBold("I").a.some(v => v > 0.5));
 
 {
-  const css = fs.readFileSync(new URL("style.css", import.meta.url), "utf8"), ground = css.match(/--ground: light-dark\(#(\w{6}), #(\w{6})\)/).slice(1).map(c => [0, 2, 4].map(i => parseInt(c.slice(i, i + 2), 16)));
-  const filled = ([r, g, b]) => { const w = 240, h = 120, data = new Uint8ClampedArray(w * h * 4); for (let i = 0; i < data.length; i += 4) data.set(i / 4 % w < 150 ? [r, g, b, 255] : [120, 90, 60, 255], i); return { w, h, data }; };
-  check("knows its own page when that's what is shared", JSON.stringify(ground) === JSON.stringify([PAGE[1], PAGE[0]]) && PAGE.every(c => looksLikeTracker(filled(c)) && looksLikeTracker(filled(c.map(v => v + 3)))));
-  check("a grey, white or black window isn't it", [[240, 240, 240], [255, 255, 255], [32, 32, 32], [0, 0, 0], [49, 51, 56]].every(c => !looksLikeTracker(filled(c))));
+  const css = fs.readFileSync(new URL("style.css", import.meta.url), "utf8"), both = name => css.match(new RegExp(`--${name}: light-dark\\(#(\\w{6}), #(\\w{6})\\)`)).slice(1).map(c => [0, 2, 4].map(i => parseInt(c.slice(i, i + 2), 16)));
+  const [page, panel] = [both("page"), both("panel")], now = JSON.stringify({ night: [page[1], panel[1]], day: [page[0], panel[0]] });
+  // a window: something else (a browser's own bars) on top, then the background with a panel on it
+  const shown = ([around, on], shift = 0) => { const w = 240, h = 120, data = new Uint8ClampedArray(w * h * 4); for (let i = 0; i < w * h; i++) { const x = i % w, y = i / w | 0, c = y < 18 ? [120, 90, 60] : x > 24 && x < 216 && y > 30 ? on : around; data.set([...c.map(v => v + shift), 255], i * 4); } return { w, h, data }; };
+  check("knows its own page when that's what is shared", now === JSON.stringify(PAGE) && Object.values(PAGE).every(c => looksLikeTracker(shown(c)) && looksLikeTracker(shown(c, 3)) && looksLikeTracker(shown(c, -3))));
+  check("a grey, white or black window isn't it", [[240, 240, 240], [255, 255, 255], [32, 32, 32], [0, 0, 0], [49, 51, 56], [14, 14, 16], [242, 243, 245]].every(c => !looksLikeTracker(shown([c, c])) && !looksLikeTracker(shown([c, [255, 255, 255]]))));
 }
 
 // -------------------------------------------------------------- the trackers

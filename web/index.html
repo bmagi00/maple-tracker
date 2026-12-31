@@ -6,15 +6,20 @@
 <title>Maple Tracker</title>
 <meta name="description" content="EXP, mesos and loot per hour for MapleStory Classic, read from a shared window. Runs in your browser; nothing is uploaded.">
 <meta name="color-scheme" content="dark light">
-<link rel="preload" href="fonts/rounded-800.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/rounded-500.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#141c24">
+<link rel="preload" href="fonts/nunito-800.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="icon-192.png" sizes="192x192">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css?v=__VERSION__">
 <script>
-  // The chosen look, before anything is drawn (none chosen: the system's).
-  try { const t = JSON.parse(localStorage.getItem("mt.theme")); if (t) document.documentElement.dataset.theme = t; } catch { /* the system's, then */ }
+  // Before anything is drawn: the chosen look (night, unless they switched),
+  // and whether they've been here before.
+  document.documentElement.dataset.theme = "dark";
+  try {
+    if (JSON.parse(localStorage.getItem("mt.theme")) === "light") document.documentElement.dataset.theme = "light";
+    if ((localStorage.getItem("mt.sessions") || "").length > 2) document.documentElement.dataset.back = "";
+  } catch { /* a first visit, then */ }
 </script>
 </head>
 <body data-state="start">
@@ -30,7 +35,7 @@
 </svg>
 
 <header class="bar">
-  <a class="brand" href="./" aria-label="Maple Tracker"><img src="icon-192.png" alt="" width="40" height="40"><span>Maple Tracker</span></a>
+  <a class="brand" href="./" aria-label="Maple Tracker"><img src="icon-32.png" srcset="icon-64.png 2x" alt="" width="32" height="32"><span>Maple Tracker</span></a>
   <p class="session"><span id="dot" class="dot" aria-hidden="true"></span><span id="clock" class="clock">0:00:00</span> <span id="status" class="status" role="status"></span></p>
   <div class="controls">
     <button id="toggle" class="btn" type="button"><svg aria-hidden="true"><use href="#i-pause"/></svg><span>Pause</span></button>
@@ -47,75 +52,75 @@
 
   <!-- Before anything is shared -->
   <section class="start" aria-labelledby="start-title">
-    <div class="start-words">
-      <h1 id="start-title">Your EXP and mesos per hour, while you play</h1>
-      <p id="start-text">Share the window that shows MapleStory. This page reads the numbers on it and keeps count: EXP, mesos, loot, and how long until you level.</p>
-      <button id="share" class="btn primary" type="button">Share game window</button>
-      <p class="fine">Your browser asks which window to share. There's nothing to install, and the picture never leaves your computer.</p>
-    </div>
-    <figure class="scene" aria-label="Where the tracker reads: EXP from the bar at the bottom of the game, mesos and items from the messages at the bottom right.">
-      <div class="game" aria-hidden="true">
-        <svg class="view" viewBox="0 0 560 350" preserveAspectRatio="xMidYMid slice">
-          <rect class="sky" width="560" height="350"/>
-          <circle class="moon" cx="452" cy="66" r="26"/>
-          <path class="far" d="M0 206c60-46 118-44 172-12s96 30 150-8 122-52 238-6v170H0z"/>
-          <path class="near" d="M0 252c88-34 150-26 214-4s126 26 192 2 104-26 154-14v114H0z"/>
-          <g class="hut"><path class="wall" d="M118 262v-34h52v34z"/><path class="cap" d="M100 232c-4-34 18-58 45-58s50 22 44 58c-28 8-62 8-89 0z"/><path class="door" d="M136 262v-14a8 8 0 0 1 16 0v14z"/><circle class="spot" cx="128" cy="208" r="7"/><circle class="spot" cx="158" cy="198" r="9"/></g>
-          <path class="ground" d="M0 262h560v88H0z"/>
-        </svg>
-        <ul class="says" data-reads="Mesos and items"><li>You received EXP (+82)</li><li>Leaf x1 earned. (Etc)</li><li>You have gained mesos (+47)</li></ul>
-        <div class="hudbar"><span class="read" data-reads="EXP"><b>LV.</b><i class="t">5</i><i class="t">5</i><span class="g"><i></i></span><span class="n">492,680[53.17%]</span></span></div>
+    <div class="panel hello">
+      <div class="words">
+        <h1 id="start-title"><span class="first">Your EXP and mesos per hour, while you play</span><span class="again">Ready when you are</span></h1>
+        <p id="start-text"><span class="first">Share the window that shows MapleStory. This page reads the numbers on it and keeps count: EXP, mesos, loot, and how long until you level.</span><span class="again">Share the window that shows MapleStory, and the count starts by itself.</span></p>
       </div>
-      <figcaption>The tracker reads these two spots. Keep them in view and it does the rest.</figcaption>
-    </figure>
+      <div class="go">
+        <button id="share" class="btn primary big" type="button">Share game window</button>
+        <p class="fine">Your browser asks which window to share. The picture never leaves your computer.</p>
+      </div>
+      <figure class="scene" aria-label="Where the tracker reads: EXP from the bar at the bottom of the game, mesos and items from the messages at the bottom right.">
+        <div class="game" aria-hidden="true">
+          <img src="scene.webp" alt="" width="560" height="350">
+          <ul class="says" data-reads="Mesos and items"><li>You received EXP (+82)</li><li>Leaf x1 earned. (Etc)</li><li>You have gained mesos (+47)</li></ul>
+          <div class="hudbar"><span class="read" data-reads="EXP"><b>LV.</b><i class="t">5</i><i class="t">5</i><span class="g"><i></i></span><span class="n">492,680[53.17%]</span></span></div>
+        </div>
+        <figcaption>These two spots are all it reads. Keep them in view.</figcaption>
+      </figure>
+    </div>
     <p class="caution"><strong>Use a second device, not the PC you play on.</strong> Nexon's rules can treat screen-reading programs on the gaming PC as unauthorized third-party tools. On the second device, share the Discord, YouTube or Twitch window that shows your game.</p>
   </section>
 
   <!-- Shared, but the numbers aren't found yet -->
-  <section class="finding" aria-labelledby="finding-title">
+  <section class="finding panel" aria-labelledby="finding-title">
     <div>
       <h1 id="finding-title">Looking for your game</h1>
       <ul class="checks">
         <li id="ck-picture"><strong>Picture</strong> <span>waiting for the first one</span></li>
         <li id="ck-bar"><strong>EXP bar</strong> <span>keep the bottom of the game in view</span></li>
-        <li id="ck-feed"><strong>Pickup messages</strong> <span>show up with your first kill or pickup</span></li>
+        <li id="ck-feed"><strong>Pickup messages</strong> <span>show up with your first kill</span></li>
       </ul>
     </div>
-    <figure id="preview" class="preview" hidden><canvas id="preview-pic" width="560" height="315"></canvas><figcaption>This is what you're sharing. If it isn't the game, press Stop sharing and pick another window.</figcaption></figure>
+    <figure class="preview"><canvas id="preview-pic" width="560" height="315"></canvas><figcaption>This is what you're sharing. If it isn't the game, press Stop sharing and pick another window.</figcaption></figure>
   </section>
 
   <!-- After Stop sharing -->
-  <section class="done" aria-labelledby="done-title">
-    <h1 id="done-title">Session saved</h1>
-    <p id="done-text"></p>
-    <div class="row"><button id="share-again" class="btn primary" type="button">Keep going</button><button id="done-new" class="btn big" type="button">Start a new session</button></div>
+  <section class="done panel" aria-labelledby="done-title">
+    <div><h1 id="done-title">Session saved</h1>
+    <p id="done-text"></p></div>
+    <div class="row"><button id="share-again" class="btn primary big" type="button">Keep going</button><button id="done-new" class="btn big" type="button">Start a new session</button></div>
   </section>
 
   <!-- The numbers -->
-  <section class="rates" aria-label="Per hour">
+  <section class="rates panel" aria-label="Per hour">
     <div class="rate exp">
-      <p class="amount"><span id="exp-hr" class="num">–</span> <span class="unit">EXP/hr</span></p>
-      <div class="spark" title="Your pace over this session"><svg id="spark-exp" viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+      <p class="what"><i class="mark"></i>EXP per hour</p>
+      <p id="exp-hr" class="num">–</p>
       <p class="so-far"><span id="exp-total"></span><span id="exp-now"></span></p>
+      <div class="spark" title="Your pace over this session"><svg id="spark-exp" viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true"><linearGradient id="wash-exp" x2="0" y2="1"><stop/><stop offset="1"/></linearGradient><path fill="url(#wash-exp)"/><path class="ln"/></svg></div>
     </div>
     <div class="rate meso">
-      <p class="amount"><span id="meso-hr" class="num">–</span> <span class="unit">mesos/hr</span></p>
-      <div class="spark" title="Your pace over this session"><svg id="spark-meso" viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+      <p class="what"><i class="mark"></i>Mesos per hour</p>
+      <p id="meso-hr" class="num">–</p>
       <p class="so-far"><span id="meso-total"></span><span id="meso-bag"></span><span id="meso-out"></span></p>
+      <div class="spark" title="Your pace over this session"><svg id="spark-meso" viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true"><linearGradient id="wash-meso" x2="0" y2="1"><stop/><stop offset="1"/></linearGradient><path fill="url(#wash-meso)"/><path class="ln"/></svg></div>
     </div>
   </section>
 
-  <section class="level" aria-label="Level">
+  <section class="level panel" aria-label="Level">
     <div class="level-top">
       <p class="lv"><span class="sr">Level </span><span id="lv-tiles" class="tiles"><span class="tile">?</span></span></p>
-      <p class="eta"><strong id="eta"></strong> <span id="togo"></span></p>
+      <p class="eta"><strong id="eta"></strong><span id="togo"></span></p>
       <button id="set-level" class="link" type="button" hidden>Set my level</button>
+      <p class="at"><strong id="g-at"></strong></p>
     </div>
     <div id="gauge" class="gauge" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="EXP to the next level"><i id="g-now"></i><i id="g-got"></i><i id="g-hour"></i></div>
-    <p class="gauge-notes"><strong id="g-at"></strong><span id="g-up" class="key got"></span><span id="g-next" class="key hour"></span></p>
+    <p class="gauge-notes"><span id="g-up" class="key got"></span><span id="g-next" class="key hour"></span></p>
   </section>
 
-  <form id="prompt" class="prompt" hidden>
+  <form id="prompt" class="prompt panel" hidden>
     <label id="prompt-label" for="prompt-input"></label>
     <div class="row">
       <input id="prompt-input" inputmode="numeric" autocomplete="off" required>
@@ -126,7 +131,7 @@
   </form>
 
   <div class="more">
-    <section class="loot" aria-labelledby="loot-title">
+    <section class="loot panel" aria-labelledby="loot-title">
       <div class="head">
         <h2 id="loot-title">Loot</h2>
         <p id="loot-count"></p>
@@ -135,7 +140,7 @@
       <p id="loot-empty" class="empty"></p>
       <ul id="loot-list" class="items"></ul>
     </section>
-    <section class="log" aria-labelledby="log-title">
+    <section class="log panel" aria-labelledby="log-title">
       <div class="head"><h2 id="log-title">What happened</h2></div>
       <p id="log-empty" class="empty">Level-ups, deaths, every 10% of a level and big meso pickups show up here.</p>
       <ol id="log-list"></ol>
@@ -143,13 +148,18 @@
     </section>
   </div>
 
-  <section class="past" aria-labelledby="past-title" hidden>
+  <section class="past panel" aria-labelledby="past-title" hidden>
     <div class="head"><h2 id="past-title">Past sessions</h2><p id="totals"></p></div>
+    <div id="charts" class="charts" hidden>
+      <figure id="chart-exp" class="chart exp" tabindex="0"><figcaption>EXP per hour</figcaption><div class="plot"></div></figure>
+      <figure id="chart-meso" class="chart meso" tabindex="0"><figcaption>Mesos per hour</figcaption><div class="plot"></div></figure>
+      <div id="chart-tip" class="tip" hidden></div>
+    </div>
     <table id="sessions-table">
-      <thead><tr><th scope="col">When</th><th scope="col">Played</th><th scope="col">Level</th><th scope="col">EXP/hr</th><th scope="col">Mesos/hr</th><th scope="col">Items</th></tr></thead>
+      <thead><tr><th scope="col">When</th><th scope="col">Played</th><th scope="col">Level</th><th scope="col">EXP/hr</th><th scope="col">Mesos/hr</th><th scope="col" class="its">Items</th></tr></thead>
       <tbody id="sessions-body"></tbody>
     </table>
-    <div class="row">
+    <div class="row under">
       <button id="sessions-more" class="link" type="button" hidden></button>
       <button id="sessions-csv" class="link" type="button">Download as a spreadsheet (CSV)</button>
       <button id="sessions-clear" class="link" type="button">Clear history</button>
@@ -174,16 +184,16 @@
           <li>Share the game or stream window itself. A browser tab or this page won't work.</li>
           <li>Open your Item Inventory in the game to show your meso total here too.</li>
         </ul>
-        <div class="row wrap">
-          <button id="refind" class="btn small" type="button">Look for the game again</button>
-          <button id="set-level-2" class="btn small" type="button">Set my level</button>
+        <div class="row">
+          <button id="refind" class="btn" type="button">Look for the game again</button>
+          <button id="set-level-2" class="btn" type="button">Set my level</button>
         </div>
         <h2>Reporting a wrong number</h2>
         <p>These two files show what was read and how. They only go where you send them.</p>
-        <div class="row wrap">
-          <button id="download" class="btn small" type="button">Download the reading log</button>
-          <button id="snapshot" class="btn small" type="button">Save a picture (in 5 s)</button>
-          <label class="btn small file">Try a video file<input id="file" type="file" accept="video/*"></label>
+        <div class="row">
+          <button id="download" class="btn" type="button">Download the reading log</button>
+          <button id="snapshot" class="btn" type="button">Save a picture (in 5 s)</button>
+          <label class="btn file">Try a video file<input id="file" type="file" accept="video/*"></label>
         </div>
       </div>
     </div>

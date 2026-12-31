@@ -234,7 +234,8 @@ function stopSharing() {
 }
 
 function begin() {
-  foundOnce = false; sharedAt = Date.now();
+  foundOnce = false; sharedAt = Date.now(); lastPreview = 0;
+  $("preview-pic").width = 560;                        // (empties it)
   session.relocate();
   session.start();
   applyLoot();
@@ -271,7 +272,7 @@ let lastSees = 0, lastPreview = 0;
 async function read(src, W, H) {
   const now = lastPicture = Date.now();
   if (!session.running) return;
-  if (!foundOnce && now - sharedAt > 2500 && now - lastPreview >= 1000) {      // (not found right away: show what's shared)
+  if (!foundOnce && now - lastPreview >= 1000) {      // (until the game is found, show what's shared)
     const c = $("preview-pic");
     lastPreview = now; c.height = Math.round(c.width * H / W); c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
   }
@@ -363,7 +364,6 @@ function render() {
     const pic = source === "file" || lastPicture > sharedAt;
     step("ck-picture", pic, !pic); step("ck-bar", false, pic); step("ck-feed", !!session.feed.spot, false);
     put($("ck-picture").lastElementChild, pic ? "coming in" : "waiting for the first one");
-    $("preview").hidden = lastPreview < sharedAt;
   }
   if (state === "done") {
     put($("done-title"), saved.some(r => r.id === session.id) ? "Session saved" : "Sharing stopped");
@@ -428,17 +428,16 @@ function renderTrail(s) {
   trail.drawn = pts.length;
   const long = pts.length ? pts.at(-1)[0] - pts[0][0] : 0, wide = Math.max(60, long / 12);
   for (const [id, k] of [["spark-exp", 1], ["spark-meso", 2]]) {
-    const svg = $(id);
-    if (long < 90) { svg.replaceChildren(); continue; }
+    const [area, line] = $(id).querySelectorAll("path");
+    if (long < 20) { area.setAttribute("d", ""); line.setAttribute("d", ""); continue; }
     const pace = pts.map((p, i) => {
       let a = i, b = i;
       while (a > 0 && p[0] - pts[a][0] < wide / 2) a--;
       while (b < pts.length - 1 && pts[b][0] - p[0] < wide / 2) b++;
       return [p[0], (pts[b][k] - pts[a][k]) / Math.max(1, pts[b][0] - pts[a][0])];
     }), top = Math.max(...pace.map(p => p[1])) || 1;
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", pace.map(([t, v], i) => `${i ? "L" : "M"}${((t - pts[0][0]) / long * 300).toFixed(1)},${(60 - Math.max(0, v) / top * 56).toFixed(1)}`).join(""));
-    svg.replaceChildren(path);
+    const d = pace.map(([t, v], i) => `${i ? "L" : "M"}${((t - pts[0][0]) / long * 300).toFixed(1)},${(60 - Math.max(0, v) / top * 54).toFixed(1)}`).join("");
+    line.setAttribute("d", d); area.setAttribute("d", `${d}L300,64L0,64Z`);
   }
 }
 
@@ -491,19 +490,20 @@ function renderPast() {
   // (the session going on is up there already)
   const rows = saved.filter(s => !(source && s.id === session.id)), rate = s => (s.exp !== null && s.played ? s.exp / (s.played / 3600) : 0);
   $("sessions-body").closest(".past").hidden = !rows.length;
+  document.documentElement.toggleAttribute("data-back", !!saved.length);
   if (!rows.length) return;
   // best EXP an hour among those long enough for it to mean something
   const long = rows.filter(s => s.played >= 300 && s.exp !== null), best = long.length > 1 ? long.reduce((b, s) => (rate(s) > rate(b) ? s : b)) : null;
-  const top = Math.max(1, ...(long.length ? long : rows).map(rate));
+  $("sessions-body").closest(".past").classList.toggle("noitems", !rows.some(s => s.loot?.length));
+  renderCharts(long);
   $("sessions-body").replaceChildren(...rows.slice(0, pastAll ? 500 : PAST).flatMap(s => {
     const hrs = s.played / 3600, open = pastOpen.has(s.id), items = (s.loot || []).reduce((a, e) => a + e[1], 0);
     const level = !s.levelStart && !s.levelEnd ? "–" : s.levelStart && s.levelEnd && s.levelStart !== s.levelEnd ? `${s.levelStart} to ${s.levelEnd}` : `${s.levelEnd || s.levelStart}`;
     const name = el("button", { className: "open", type: "button", textContent: when(s.start) }); name.setAttribute("aria-expanded", open);
     name.onclick = () => { open ? pastOpen.delete(s.id) : pastOpen.add(s.id); renderPast(); $("sessions-body").querySelector(`[data-id="${s.id}"] .open`)?.focus(); };
-    const bar = el("i"); bar.style.width = `${Math.min(100, rate(s) / top * 100)}%`;
-    const pace = el("span", { className: "pace" }, el("span", { textContent: s.exp !== null ? compact(rate(s)) : s.pctGained !== null ? `${(s.pctGained / hrs).toFixed(1)}%` : "–" }), bar, s === best ? el("small", { textContent: "best" }) : null);
-    const tr = el("tr", { className: s === best ? "best" : "" }, el("td", {}, name), el("td", { textContent: span(s.played) }), el("td", { textContent: level }), el("td", {}, pace),
-      el("td", { textContent: s.mesos !== null && hrs ? compact(s.mesos / hrs) : "–" }), el("td", { textContent: items ? fmt(items) : "–" }));
+    const pace = s.exp !== null ? compact(rate(s)) : s.pctGained !== null ? `${(s.pctGained / hrs).toFixed(1)}%` : "–";
+    const tr = el("tr", {}, el("td", {}, name), el("td", { textContent: span(s.played) }), el("td", { textContent: level }), el("td", {}, s === best ? el("span", { className: "pill", textContent: "best" }) : null, pace),
+      el("td", { textContent: s.mesos !== null && hrs ? compact(s.mesos / hrs) : "–" }), el("td", { className: "its", textContent: items ? fmt(items) : "–" }));
     tr.dataset.id = s.id;
     if (!open) return [tr];
     const what = [s.exp !== null ? `${fmt(s.exp)} EXP` : null, s.mesos !== null ? `${fmt(s.mesos)} mesos` : null, s.mesoSpent ? `${fmt(s.mesoSpent)} mesos spent` : null, s.levelUps ? many(s.levelUps, "level-up") : null, s.expLost ? `${fmt(s.expLost)} EXP lost to deaths` : null].filter(Boolean).join(", ");
@@ -519,6 +519,45 @@ function renderPast() {
   put($("sessions-more"), pastAll ? "Show fewer" : `Show all ${rows.length}`);
 }
 $("sessions-more").onclick = () => { pastAll = !pastAll; renderPast(); };
+
+// EXP and mesos per hour, session by session, oldest first. The table under
+// them has every number too.
+const CHARTED = 24;
+let charted = "", chartList = [], chartAt = -1;
+function renderCharts(long) {
+  chartList = long.slice(0, CHARTED).reverse();
+  const sig = JSON.stringify(chartList.map(s => [s.id, s.played, s.exp, s.mesos])), day = s => new Date(s.start).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  $("charts").hidden = chartList.length < 3 || !chartList.some(s => s.exp > 0 || s.mesos > 0);
+  if (sig === charted || chartList.length < 3) return;
+  charted = sig; pointAt(-1);
+  for (const [id, of, name] of [["chart-exp", s => s.exp, "EXP"], ["chart-meso", s => s.mesos, "Mesos"]]) {
+    const fig = $(id), vals = chartList.map(s => (of(s) ?? 0) / (s.played / 3600)), max = Math.max(...vals), best = vals.indexOf(max);
+    fig.hidden = max <= 0;                             // (a game that shows only the % has no EXP amounts)
+    if (fig.hidden) continue;
+    // two or three round steps, up to the highest
+    const ten = 10 ** Math.floor(Math.log10(max)), step = [0.2, 0.25, 0.5, 1, 2, 2.5, 5].map(k => k * ten).find(k => max / k <= 3.6), top = max * 1.02;
+    const rules = []; for (let v = 0; v <= top; v += step) { const r = el("div", { className: "rule" }, el("span", { textContent: v ? compact(v).replace(/\.0(?=[kM])/, "") : "0" })); r.style.bottom = `${v / top * 100}%`; rules.push(r); }
+    const cols = el("div", { className: "cols" }, ...vals.map((v, i) => { const c = el("i", { className: i === best ? "best" : "" }, i === best ? el("b", { textContent: compact(v) }) : null); c.style.setProperty("--v", `${v / top * 100}%`); return c; }));
+    fig.querySelector(".plot").replaceChildren(...rules, cols, el("div", { className: "ends" }, el("span", { textContent: day(chartList[0]) }), el("span", { textContent: day(chartList.at(-1)) })));
+    fig.setAttribute("aria-label", `${name} per hour in your last ${chartList.length} sessions. The highest was ${compact(max)}, on ${day(chartList[best])}. The table below has every number.`);
+    fig.onpointermove = e => { const r = cols.getBoundingClientRect(); pointAt(Math.max(0, Math.min(vals.length - 1, Math.floor((e.clientX - r.left) / r.width * vals.length))), fig); };
+    fig.onpointerleave = fig.onblur = () => pointAt(-1);
+    fig.onkeydown = e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); pointAt(Math.max(0, Math.min(vals.length - 1, chartAt < 0 ? vals.length - 1 : chartAt + d)), fig); } };
+  }
+}
+/** Point at a session in both charts, and say what it was. */
+function pointAt(i, fig) {
+  if (i !== chartAt) for (const c of document.querySelectorAll(".cols")) { c.children[chartAt]?.classList.remove("on"); c.children[i]?.classList.add("on"); }
+  chartAt = i;
+  const tip = $("chart-tip"), s = chartList[i];
+  tip.hidden = !s;
+  if (!s) return;
+  const per = v => (v === null ? "–" : compact(v / (s.played / 3600))), row = (cls, v, label) => el("p", { className: cls }, el("strong", { textContent: v }), el("span", { textContent: ` ${label}` }));
+  tip.replaceChildren(el("p", {}, el("span", { textContent: `${when(s.start)}, ${span(s.played)}${s.levelEnd ? `, level ${s.levelEnd}` : ""}` })), row("e", per(s.exp), "EXP/hr"), row("m", per(s.mesos), "mesos/hr"));
+  const box = $("charts").getBoundingClientRect(), col = fig.querySelectorAll(".cols > i")[i].getBoundingClientRect(), plot = fig.querySelector(".plot").getBoundingClientRect();
+  tip.style.left = `${Math.max(0, Math.min(box.width - tip.offsetWidth, col.left + col.width / 2 - box.left - tip.offsetWidth / 2))}px`;
+  tip.style.top = `${plot.bottom - box.top + 9}px`;
+}
 
 // ---------------------------------------------------------- what it sees
 function drawSees(src) {
@@ -570,7 +609,7 @@ async function popOut() {
     const css = [...sheet.cssRules].map(r => r.cssText).join("\n").replace(/url\("?(fonts\/[^")]+)"?\)/g, (_, u) => `url("${new URL(u, location.href)}")`);
     doc.head.append(Object.assign(doc.createElement("style"), { textContent: css }));
   } catch { /* another site's (a browser extension's): not ours to read, nor needed */ }
-  if (document.documentElement.dataset.theme) doc.documentElement.dataset.theme = document.documentElement.dataset.theme;
+  doc.documentElement.dataset.theme = document.documentElement.dataset.theme;
   doc.title = "Maple Tracker"; doc.body.className = "pip";
   doc.body.append($("mini").content.cloneNode(true));
   doc.querySelector("[data-k=toggle]").onclick = toggle;
@@ -622,14 +661,15 @@ async function popOutVideo() {
   if (!holder.contains(pipVideo)) holder.prepend(pipVideo);
 }
 function drawOverlayCanvas(s) {
-  const c = pipCanvas, g = c.getContext("2d"), css = getComputedStyle(document.body), of = id => getComputedStyle($(id)).color;
-  g.globalAlpha = 1; g.fillStyle = getComputedStyle(document.documentElement).backgroundColor; g.fillRect(0, 0, c.width, c.height);
+  const c = pipCanvas, g = c.getContext("2d"), look = getComputedStyle(document.body), ink = look.color, mark = id => getComputedStyle(document.querySelector(`${id} .mark`)).backgroundColor;
+  g.globalAlpha = 1; g.fillStyle = isDark() ? "#1b2630" : "#ffffff"; g.fillRect(0, 0, c.width, c.height);
   g.globalAlpha = s.running ? 1 : 0.55; g.textBaseline = "top";
-  for (const [y, v, color, label] of [[8, expText(s), of("exp-hr"), "EXP/hr"], [78, s.mesoHr, of("meso-hr"), "mesos/hr"]]) {
+  for (const [y, v, id, label] of [[8, expText(s), ".rate.exp", "EXP/hr"], [78, s.mesoHr, ".rate.meso", "mesos/hr"]]) {
     const text = overlayText(s, v);
-    g.font = "800 58px Rounded, system-ui, sans-serif"; g.fillStyle = color; g.fillText(text, 18, y);
+    g.fillStyle = mark(id); g.fillRect(16, y + 12, 6, 38);
+    g.font = "800 58px Nunito, system-ui, sans-serif"; g.fillStyle = ink; g.fillText(text, 34, y);
     const w = g.measureText(text).width;
-    g.font = "700 22px Rounded, system-ui, sans-serif"; g.fillStyle = css.color; g.fillText(label, 28 + w, y + 30);
+    g.font = `600 22px ${look.fontFamily}`; g.globalAlpha *= 0.75; g.fillText(label, 44 + w, y + 28); g.globalAlpha /= 0.75;
   }
 }
 
@@ -717,10 +757,13 @@ $("snapshot").onclick = async () => {
 };
 
 // ------------------------------------------------------------ light or dark
-const isDark = () => (document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches);
-function showTheme() { $("theme").querySelector("use").setAttribute("href", isDark() ? "#i-sun" : "#i-moon"); if (pip) pip.document.documentElement.dataset.theme = isDark() ? "dark" : "light"; }
+const isDark = () => document.documentElement.dataset.theme !== "light";
+function showTheme() {
+  $("theme").querySelector("use").setAttribute("href", isDark() ? "#i-sun" : "#i-moon");
+  document.querySelector("meta[name=theme-color]").content = isDark() ? "#141c24" : "#ffffff";
+  if (pip) pip.document.documentElement.dataset.theme = document.documentElement.dataset.theme;
+}
 $("theme").onclick = () => { const t = isDark() ? "light" : "dark"; document.documentElement.dataset.theme = t; store.set("mt.theme", t); showTheme(); };
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", showTheme);
 showTheme();
 
 if (!navigator.mediaDevices?.getDisplayMedia) {
@@ -729,5 +772,7 @@ if (!navigator.mediaDevices?.getDisplayMedia) {
   $("share").hidden = true; document.querySelector(".start .fine").hidden = true;
 }
 applyLoot();
+const over = () => document.querySelector(".bar").classList.toggle("over", scrollY > 6);      // (it gets a background once something's under it)
+addEventListener("scroll", over, { passive: true }); over();
 window.__mapleTracker = { session };       // (for the browser tests)
 renderPast(); render();

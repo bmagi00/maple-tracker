@@ -12,22 +12,23 @@ import { MapMatcher, findMinimap, minimapTitle } from "./map.js?v=__VERSION__";
 export { expToNext, DigitReader, MapMatcher };
 export { LOOT_TYPES } from "./feed.js?v=__VERSION__";
 
-/** The page's background, by night and by day (--ground in style.css). */
-export const PAGE = [[30, 44, 50], [233, 241, 239]];
-/** Is the shared picture this tracker's own page? (Sharing the screen the
- *  browser is on, instead of the one with the game.) Its background covers
- *  much of the picture, in a tint that maps, desktops and plain grey windows
- *  don't have so evenly. */
+/** This page's own colours (style.css): around the panels, and on them. */
+export const PAGE = { night: [[19, 27, 34], [27, 38, 48]], day: [[230, 238, 243], [255, 255, 255]] };
+
+/** Is the shared picture this page instead of the game? By night all of it is
+ *  one blue-grey, lighter and darker; by day it's white panels on pale blue.
+ *  (With some room: screen capture shifts colours a little, on a Mac most.) */
 export function looksLikeTracker({ w, h, data }) {
-  const hit = [0, 0];
-  let n = 0;
+  const [R, G, B] = PAGE.night[1], red = R / G, blue = B / G, [r1, g1, b1] = PAGE.day[0];
+  let n = 0, night = 0, around = 0, white = 0;
   for (let y = 0; y < h; y += 6) for (let x = 0; x < w; x += 6) {
     const i = (y * w + x) * 4, r = data[i], g = data[i + 1], b = data[i + 2];
     n++;
-    // (some room: screen capture shifts colours a little, on a Mac most)
-    PAGE.forEach(([R, G, B], k) => { if (Math.abs(g - G) <= 9 && Math.abs(g - r - (G - R)) <= 5 && Math.abs(g - b - (G - B)) <= 5) hit[k]++; });
+    if (g >= 20 && g <= 72 && Math.abs(r - g * red) <= 4 && Math.abs(b - g * blue) <= 5) night++;
+    else if (Math.min(r, g, b) >= 246) white++;
+    else if (Math.abs(g - g1) <= 9 && Math.abs(g - r - (g1 - r1)) <= 3 && Math.abs(b - g - (b1 - g1)) <= 3) around++;
   }
-  return n > 0 && Math.max(...hit) / n > 0.35;
+  return n > 0 && (night / n > 0.5 || (around / n > 0.08 && (around + white) / n > 0.6));
 }
 
 /** Plain-language reason the EXP numbers weren't found, for the page. */

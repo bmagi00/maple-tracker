@@ -20,7 +20,7 @@ and the pickup messages by itself and shows:
 - EXP and mesos per hour, and how the pace went over the session
 - your level, how far this session took you, and the time to the next one
 - the items you pick up (named with [maplestory.io](https://maplestory.io)'s item list)
-- your past sessions, with the best one marked
+- your past sessions, as two charts and a table, with the best one marked
 
 **Pop out** gives a small window with your numbers that stays on top. The clock runs only while the
 game can be seen, so a tracker left on doesn't spoil your rates. Everything runs in the tab; nothing
@@ -31,4 +31,4 @@ is uploaded.
 Everything is in `web/`: plain JavaScript, with no build step. Whenever something there changes,
 GitHub runs the self-test and publishes the page (see the **Actions** tab). The self-test,
 `node web/selftest.mjs`, plays a make-believe game at six window sizes and has to read all of it
-right. `tools/` makes the letter shapes in `web/glyphs.js`.
+right. `tools/` makes the letter shapes in `web/glyphs.js` and the picture on the start page.
