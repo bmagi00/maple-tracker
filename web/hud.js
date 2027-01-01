@@ -1,4 +1,5 @@
-// The EXP number on the game's bottom bar: "152,225[7.00%]".
+// The EXP number on the game's bottom bar: "152,225[7.00%]", or only
+// "[7.00%]" (the game can show it either way).
 //
 // It's drawn with a tiny font of its own, 5 x 7 dots, always starting at the
 // same place beside the level tiles, so on the game's own pixel grid (see
@@ -6,25 +7,23 @@
 import { Grid, layout, GAME_SIZES, NC, RIGHT } from "./pixels.js?v=__VERSION__";
 import { NumberReader, shape, grouped } from "./numbers.js?v=__VERSION__";
 import { blocks, even } from "./image.js?v=__VERSION__";
-import { goTogether } from "./trackers.js?v=__VERSION__";
+import { LevelReader, orange } from "./level.js?v=__VERSION__";
+import { goTogether, expToNext } from "./trackers.js?v=__VERSION__";
 
 const START = 30;                            // the grid column where the number starts
+export const CRISP = 0.95;                   // (how alike a number is in a picture that isn't compressed much)
+const WHOLE = [1, 1.25, 1.5, 1.75, 2];       // the scales of a window shown as it is, or enlarged by the system
 const TEXT_X = 420.6, TEXT_Y = 3.3;          // from the level tiles: across to the number, down to its baseline
 const LIKE = { 0: "8963", 1: "74", 2: "378", 3: "8925", 4: "19", 5: "6398", 6: "8059", 7: "123", 8: "3096", 9: "8035" };   // digits that look alike
 
-/** Every way the number can be laid out: "1,234,567[89.01%]". */
+/** Every way the number can be laid out: "1,234,567[89.01%]", "[89.01%]". */
 const SHAPES = [];
-for (let n = 1; n <= 10; n++) for (const m of ["d", "dd"]) { const q = shape(`${grouped(n)}[${m}.dd%]`, "hud", { start: START }); if (q.to < NC - 4) SHAPES.push(q); }
-const value = text => { const [a, p] = text.split("["); return [Number(a.replace(/,/g, "")), parseFloat(p)]; };
+for (let n = 0; n <= 10; n++) for (const m of ["d", "dd"]) { const q = shape(`${grouped(n)}[${m}.dd%]`, "hud", { start: START }); if (q.to < NC - 4) SHAPES.push(q); }
+/** [the amount (null: only the % is shown), the %] */
+const value = text => { const [a, p] = text.split("["); return [a ? Number(a.replace(/,/g, "")) : null, parseFloat(p)]; };
 
 // --------------------------------------------------------- the level tiles
 
-/** Is this the orange of the level tiles? */
-function orange(r, g, b) {
-  if (r < 110 || g > r || r - b < 50) return false;
-  const lo = g < b ? g : b, d = r - lo;
-  return d * 255 >= 90 * r && (g - b) * 30 >= 4 * d && (g - b) * 30 <= 24 * d;   // (hue 8 to 48 degrees, not pale)
-}
 /** Is the white "LV." on dark to the left of it? (0: no) */
 export function labelScore(img, [x, y, , h]) {
   const x0 = Math.max(0, Math.floor(x - 3.6 * h)), x1 = Math.max(0, Math.floor(x - 0.2 * h)), y0 = Math.max(0, Math.floor(y - 0.25 * h)), y1 = Math.min(img.h, Math.floor(y + 1.25 * h));
@@ -54,11 +53,12 @@ export function levelTiles(img, y0, H) {
 export class HudReader {
   constructor() {
     this.num = new NumberReader(new Grid(1, { sharp: 0, below: 2 }), "hud", SHAPES, { like: LIKE, solid: ch => (ch === "[" || ch === "]" ? 0.5 : 0.95) });
+    this.tile = new LevelReader();           // (reads the level)
     this.spot = this.tiles = null;           // where the number is, and the level tiles
     this.job = this.queue = this.before = null; this.round = this.nextRound = 0;
   }
   /** Forget where it was. */
-  lose() { this.spot = this.tiles = this.job = this.queue = this.before = this.now = this.sawTiles = null; this.round = this.nextRound = 0; }
+  lose() { this.spot = this.tiles = this.job = this.queue = this.before = this.now = this.sawTiles = null; this.round = this.nextRound = 0; this.tile.reset(); }
   /** The picture to take for a number at p: [x, y, w, h]. */
   static box(p, W, H) {
     const x0 = Math.max(0, p.x - 8 * p.sx - 2), y0 = Math.max(0, p.y - 13 * p.sy - 2), x1 = Math.min(W, p.x + 125 * p.sx + 2), y1 = Math.min(H, p.y + 5 * p.sy + 2), box = even([x0, y0, x1 - x0, y1 - y0]);
@@ -67,20 +67,39 @@ export class HudReader {
   get box() { return this.spot && this.size ? HudReader.box(this.spot, ...this.size) : null; }
   put(img, box, p) { const g = this.num.grid; g.place(img.w, img.h, p.x - box[0] + (RIGHT - START) * p.sx, p.y - box[1], p.sx, p.sy); g.load(img.data); }
 
+  /** The level on the tiles (null: not sure, or not there), and the part of
+   *  the picture the next look will read it from, if any. */
+  get level() { return this.tile.level; }
+  get levelBox() { return this.spot && this.size && this.tile.rest <= 0 ? LevelReader.box(this.spot, ...this.size) : null; }
+  lookLevel(get) {
+    const box = this.levelBox, img = box && get(box);
+    this.tile.rest--;
+    if (img) this.tile.look(img, box, this.spot);
+  }
+  /** Do an amount and its % go together? null: can't tell (only the % is
+   *  shown, a level beyond the table, or the table is a little off). */
+  together(text) {
+    const [exp, pct] = value(text);
+    if (exp === null) return null;
+    const ok = goTogether(exp, pct), req = this.level && expToNext(this.level);
+    return ok === false && req && pct >= 1 && Math.abs(exp / req * 100 / pct - 1) < 0.1 ? null : ok;
+  }
+
   /** What the number says with the grid as placed: {text, shape, exp, pct,
    *  alike, solid, lead (over the next best), fits (the two go together)}. */
   read() {
     const top = this.num.likeliest();
-    let best = top[0], fits = goTogether(...value(best[0]));
+    let best = top[0], fits = this.together(best[0]);
     // The amount and the % have to go together: that settles close calls.
-    if (fits === false) { const q = top.find(([t, s]) => s > best[1] - 15 && goTogether(...value(t))); if (q) { best = q; fits = true; } }
-    const rival = top.find(t => t !== best && !(fits && goTogether(...value(t[0])) === false)), [exp, pct] = value(best[0]);
+    if (fits === false) { const q = top.find(([t, s]) => s > best[1] - 15 && this.together(t)); if (q) { best = q; fits = true; } }
+    const rival = top.find(t => t !== best && !(fits && this.together(t[0]) === false)), [exp, pct] = value(best[0]);
     return { text: best[0], shape: best[2], exp, pct, fits, ...this.num.quality(best[0], best[2]), lead: best[1] - (rival?.[1] ?? 0) };
   }
   /** A look at the number: what read() gives, or null (nothing there). */
   look(get, W, H) {
     if (!this.spot) return null;
     this.size = [W, H];
+    this.lookLevel(get);
     const box = this.box, img = box && get(box);
     if (!img) return null;
     // (most of the time nothing has changed)
@@ -120,8 +139,10 @@ export class HudReader {
     // three digits, whichever their shape allows.
     const guesses = [1, 2, 3].map(n => w / (12.05 * n)).filter(sx => sx > 0.72 * sy0 && sx < 1.42 * sy0).sort((p, q) => Math.abs(Math.log(p / sy0)) - Math.abs(Math.log(q / sy0)))
       .map(sx0 => ({ sx0, s0: (w * w * sx0 + h * h * sy0) / (w * w + h * h), stretch: Math.abs(sx0 / sy0 - 1) }));
-    // First the sizes the game runs at, as they are, then stretched to fill
-    // the picture...
+    // First pixel for pixel (the game's own window), then the sizes the game
+    // runs at filling the picture's height, then stretched to fill all of it...
+    for (const { s0 } of guesses) for (const s of WHOLE) if (Math.abs(s / s0 - 1) < 0.09) add(s, s);
+    stops.push(list.length);
     for (const { s0 } of guesses) for (const s of GAME_SIZES.map(z => H / z[1]).filter(s => Math.abs(s / s0 - 1) < 0.09).sort((p, q) => Math.abs(p - s0) - Math.abs(q - s0))) add(s, s);
     stops.push(list.length);
     for (const { sx0 } of guesses) for (const [gw, gh] of GAME_SIZES) if (Math.abs(W / gw / sx0 - 1) < 0.1 && Math.abs(H / gh / sy0 - 1) < 0.1) add(W / gw, H / gh);
@@ -131,7 +152,7 @@ export class HudReader {
       if (stretch < 0.2) add(s0 * (1 + 0.01 * d), s0 * (1 + 0.01 * d));
       if (stretch > 0.12 && j <= 4) add(sx0 * (1 + 0.01 * d), sy0 * (1 + 0.01 * d));
     }
-    this.job = { todo: list, stops, tried: 0, best: null };
+    this.job = { x, y, todo: list, stops, tried: 0, best: null };
   }
   /** Some milliseconds of looking. -> true: found (see spot), false: it's
    *  not here, null: not done yet */
@@ -139,40 +160,50 @@ export class HudReader {
     const J = this.job, until = performance.now() + ms;
     if (!J) return false;
     for (;;) {
-      if (J.fit) { const r = this.fit(J); if (r !== null) { this.job = null; if (r) { this.spot = this.exact(J.fit, W, H); this.size = [W, H]; this.before = null; } return r; } }
-      else {
+      if (J.fit) {
+        const there = this.fit(J);
+        if (there) return this.settle(J.fit, W, H);
+        if (there === false) J.fit = null;
+      } else if (J.places) {
         // rough places first: every half pixel around where it should be
-        if (!J.places) {
-          const p = J.todo.shift();
-          if (!p) { if (!this.promising(J)) { this.job = null; return false; } continue; }
-          J.p = p; J.box = HudReader.box({ ...p, x: p.x + 1 * p.sx, y: p.y + p.sy }, W, H);
-          const img = J.box && get(J.box);
-          if (!img) continue;
-          J.img = { w: img.w, h: img.h, data: img.data.slice() }; J.places = [];
-          for (let a = -4; a <= 4; a++) for (let b = -3; b <= 3; b++) J.places.push([a / 2, b / 2]);
-          J.places.sort((p, q) => Math.hypot(...p) - Math.hypot(...q));
-        }
         const [dx, dy] = J.places.shift(), p = { ...J.p, x: J.p.x + dx * J.p.sx, y: J.p.y + dy * J.p.sy };
         this.put(J.img, J.box, p);
         const [q] = this.num.guesses(this.num.places(true));
-        if (!J.best || q.alike > J.best.alike) J.best = { alike: q.alike, p, from: J.p, img: J.img, box: J.box };
+        if (!J.best || q.alike > J.best.alike) J.best = { alike: q.alike, p, img: J.img, box: J.box };
         if (!J.places.length) { J.places = null; if (J.stops.includes(++J.tried) || J.best.alike > 0.8) this.promising(J); }
+      } else if (J.todo.length) {
+        const p = J.p = J.todo.shift(), box = J.box = HudReader.box({ ...p, x: p.x + p.sx, y: p.y + p.sy }, W, H), img = box && get(box);
+        if (!img) continue;
+        J.img = { w: img.w, h: img.h, data: img.data.slice() }; J.places = [];
+        for (let a = -4; a <= 4; a++) for (let b = -3; b <= 3; b++) J.places.push([a / 2, b / 2]);
+        J.places.sort((p, q) => Math.hypot(...p) - Math.hypot(...q));
+      } else if (!this.promising(J)) {
+        if (J.spare) return this.settle(J.spare, W, H);
+        this.job = null;
+        return false;
       }
       if (performance.now() > until) return null;
     }
   }
+  /** This is it. */
+  settle(F, W, H) {
+    this.spot = this.exact(F, W, H); this.size = [W, H];
+    this.job = this.before = null; this.tile.reset();
+    return true;
+  }
+  /** Look closer at the best of the rough places. */
   promising(J) {
     const b = J.best;
     if (!b || b.alike < 0.6) return false;
-    J.best = null; J.fit = { p: b.p, from: b.from, img: b.img, box: b.box, size: 1, round: 0, text: null };
+    J.best = null; J.fit = { p: b.p, img: b.img, box: b.box, size: 1, round: 0, text: null };
     return true;
   }
   /** The game's scale is nearly always an exact one: the picture's height by
    *  the game's own, or pixel for pixel. If the spot found is all but that,
    *  take it exactly (this short number alone gives it to some 0.2%). */
   exact({ p, img, box, text, shape }, W, H) {
-    const near = (list, s) => list.filter(q => Math.abs(q / s - 1) < 0.006).sort((a, b) => Math.abs(a - s) - Math.abs(b - s))[0], whole = [1, 1.25, 1.5, 1.75, 2];
-    const sy = near([...GAME_SIZES.map(z => H / z[1]), ...whole], p.sy), sx = Math.abs(p.sx / p.sy - 1) < 0.006 ? sy : near([...GAME_SIZES.map(z => W / z[0]), ...whole], p.sx);
+    const near = (list, s) => list.filter(q => Math.abs(q / s - 1) < 0.006).sort((a, b) => Math.abs(a - s) - Math.abs(b - s))[0];
+    const sy = near([...GAME_SIZES.map(z => H / z[1]), ...WHOLE], p.sy), sx = Math.abs(p.sx / p.sy - 1) < 0.006 ? sy : near([...GAME_SIZES.map(z => W / z[0]), ...WHOLE], p.sx);
     if (!sx || !sy) return p;
     const score = q => { this.put(img, box, q); return this.num.quality(text, shape).alike; }, was = score(p), mid = layout(text, "hud").w / 2;
     let q = { x: p.x + mid * (p.sx - sx), y: p.y, sx, sy, exact: true }, s = score(q);
@@ -183,7 +214,7 @@ export class HudReader {
     return s > was - 0.004 ? q : p;           // (a true one costs at most 0.0035, one that merely happens to be near some 0.01)
   }
   /** Move the spot about in ever smaller steps while the number reads
-   *  better. -> null: not done, else whether it's there. */
+   *  better. -> null: not done yet, else whether the number is there. */
   fit(J) {
     const F = J.fit, score = p => { this.put(F.img, F.box, p); return this.num.quality(F.text, F.shape).alike; };
     if (!F.text) {
@@ -192,11 +223,14 @@ export class HudReader {
       F.text = r.text; F.shape = r.shape;
       if (F.done) {
         if (r.text === F.last) {
-          // (an amount and a % that go together are hardly a coincidence)
-          if (r.fits ? r.alike > 0.6 : r.alike > 0.85 && r.lead > 25) return true;
-          J.fit = null; return J.todo.length ? null : false;
+          // An amount and a % that go together are hardly a coincidence. Two
+          // that don't are a misread, mostly a digit off to the side: only if
+          // it's crisp and there's nothing else has the game's table changed.
+          if (r.fits ? r.alike > 0.6 : r.fits === null && r.alike > 0.85 && r.lead > 25) return true;
+          if (r.fits === false && r.alike > CRISP && r.lead > 25) J.spare ||= F;
+          return false;
         }
-        if (++F.round > 3) { J.fit = null; return J.todo.length ? null : false; }
+        if (++F.round > 3) return false;
       }
       F.s = score(F.p); F.size = F.done ? 0.25 : 1; F.done = false; F.moves = [];
       return null;
@@ -207,11 +241,12 @@ export class HudReader {
       const d = F.size;
       F.better = false; F.moves = [[0.25 * d, 0, 0], [-0.25 * d, 0, 0], [0, 0.25 * d, 0], [0, -0.25 * d, 0], [0, 0, 0.004 * d], [0, 0, -0.004 * d]];
     }
-    const [a, b, c] = F.moves.shift(), q = F.from;
-    // (it can't be far from where it should be: the tiles are found to
-    // within a pixel; a digit further, a number reads well too)
-    if (Math.abs(F.p.x + a * F.p.sx - q.x) > 1.4 * q.sx + 1 || Math.abs(F.p.y + b * F.p.sy - q.y) > 1.4 * q.sy + 1) return null;
-    const p = { x: F.p.x + a * F.p.sx, y: F.p.y + b * F.p.sy, sx: F.p.sx * (1 + c), sy: F.p.sy * (1 + c) }, s = score(p);
+    const [a, b, c] = F.moves.shift(), p = { x: F.p.x + a * F.p.sx, y: F.p.y + b * F.p.sy, sx: F.p.sx * (1 + c), sy: F.p.sy * (1 + c) };
+    // It can't be far from where it should be at this very scale (the tiles
+    // are found to within a pixel): a digit or two further, a number reads
+    // well too.
+    if (Math.abs(p.x - J.x - TEXT_X * p.sx) > 1.5 * p.sx + 1.2 || Math.abs(p.y - J.y - TEXT_Y * p.sy) > 1.4 * p.sy + 1) return null;
+    const s = score(p);
     if (s > F.s + 1e-4) { F.s = s; F.p = p; F.better = true; F.moves.unshift([a, b, c]); }
     return null;
   }

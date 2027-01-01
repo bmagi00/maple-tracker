@@ -8,6 +8,7 @@ import { Session, looksLikeTracker, PAGE } from "./engine.js";
 import * as T from "./trackers.js?v=__VERSION__";
 import { DigitReader, parseHudText } from "./digits.js?v=__VERSION__";
 import { BagReader } from "./bag.js?v=__VERSION__";
+import { DIGITS } from "./level.js?v=__VERSION__";
 import { layout, NC } from "./pixels.js?v=__VERSION__";
 import { shownName, ItemNames, alikeNames } from "./feed.js?v=__VERSION__";
 import { drawBold } from "./map.js?v=__VERSION__";
@@ -62,6 +63,10 @@ check("bold letters for map names", drawBold("Forgotten Hollow").w > 90 && drawB
     t.update(rand() < 0.05 ? null : rand() < 0.03 ? shown + 5 : shown);
   }
   const truth = 0.6 * T.expToNext(30) + pct / 100 * T.expToNext(31);
+  const u = new T.PctTracker(55), go = (...list) => list.map(p => u.update(p)).at(-1);
+  go(40, 40, 40, 40.05); const g = u.pctGained; go(40.25, 40.05, 40.06, 40.06);
+  check(`a % misread and put right adds nothing (+${(u.pctGained - g).toFixed(2)})`, Math.abs(u.pctGained - g - 0.01) < 1e-9 && u.lost === 0);
+  go(35.06, 35.06, 35.07); check(`a death with only the % (lost ${Math.round(u.lost)})`, Math.abs(u.lost - 0.05 * T.expToNext(55)) < 1 && Math.abs(u.pctGained - g - 0.02) < 1e-9);
   check(`percentage tracker within 2% (${(t.gained / truth * 100 - 100).toFixed(2)}%)`, Math.abs(t.gained / truth - 1) < 0.02 && t.levels === 1);
 }
 {
@@ -122,7 +127,11 @@ class Game {
     }
   }
   say(text) { this.lines.unshift({ text, at: this.t }); }
-  kill(exp) { this.exp += exp; this.gained += exp; this.say(`You received EXP (+${exp})`); }
+  kill(exp) {
+    this.exp += exp; this.gained += exp; this.say(`You received EXP (+${exp})`);
+    const all = T.expToNext(this.level);
+    if (this.exp >= all) { this.exp -= all; this.level++; }
+  }
   meso(n) { this.mesos += n; this.say(`You have gained mesos (+${n})`); }
   item(it, n = 1) { this.items[it.name] = (this.items[it.name] || 0) + n; this.say(`${shownName(it.name)} x${n} earned. (${it.type})`); }
   /** What's drawn over the scenery: game pixel -> [r, g, b, how solid]. */
@@ -131,7 +140,7 @@ class Game {
     const text = (t, font, x, yb, ink, shade) => { const S = layout(t, font); for (const [list, c] of [[S.shade, shade], [S.ink, ink]]) if (c) for (const p of list) { const r = Math.floor((p + 8) / NC); put(x + p - r * NC, yb + r, c); } return S.w; };
     for (let y = gh - 34; y < gh; y++) for (let x = T0 - 60; x < T0 + 560; x++) put(x, y, y >= gh - 18 && y < gh - 12 && x > T0 + 380 ? [170, 190, 60, 1] : dark);
     for (let y = 0; y < 11; y++) for (let x = 0; x < 3; x++) for (const at of [0, y > 7 ? 3 : 0, y > 7 ? 5 : 0, 11 + (y >> 2), 19 - (y >> 2)]) put(T0 - 34 + at + x, gh - 23 + y, white);     // LV
-    for (let y = 0; y < 13; y++) for (let x = 0; x < 24; x++) put(T0 + x, gh - 24 + y, y > 2 && y < 10 && (x % 12 === 3 || x % 12 === 8 || ((y === 3 || y === 6) && x % 12 > 3 && x % 12 < 8)) ? white : [240, 128, 32, 1]);
+    [...String(this.level)].forEach((d, i) => { for (let y = 0; y < 13; y++) for (let x = 0; x < 11; x++) put(T0 + 12 * i + x, gh - 24 + y, x > 1 && x < 9 && y > 2 && y < 10 && DIGITS[d][y - 3] >> (8 - x) & 1 ? [255, 250, 232, 1] : [244 - y, 134 - 2 * y, 24, 1]); });
     if (this.bag !== undefined) {            // the inventory window's meso total
       const [bx, by] = this.bagAt = [Math.round(gw / 2) + 60, gh - 260];
       for (let y = -4; y < 17; y++) for (let x = -26; x < 150; x++) put(bx + x, by + y, x >= 0 && x < 142 && y >= 0 && y < 13 ? [252, 253, 255, 1] : Math.hypot(x + 14, y - 6) < 7 ? [240, 198, 45, 1] : [150, 170, 196, 1]);
@@ -139,7 +148,7 @@ class Game {
       text(t, "bag", bx + 140 - layout(t, "bag").w, by + 10, [25, 25, 32, 1]);
       this.front?.(put, bx, by);             // (something over it)
     }
-    const pct = (Math.round(this.exp / T.expToNext(this.level) * 10000) / 100).toFixed(2), num = `${this.exp.toLocaleString("en-US")}[${pct}%]`;
+    const pct = (Math.round(this.exp / T.expToNext(this.level) * 10000) / 100).toFixed(2), num = `${this.only ? "" : this.exp.toLocaleString("en-US")}[${pct}%]`;     // (only: the % alone)
     let x = T0 + 420;
     for (const ch of num) x += text(ch, "hud", x, gh - 21, "[]".includes(ch) ? [150, 185, 60, 1] : [225, 228, 228, 1]);
     this.lines = this.lines.filter(l => this.t - l.at < 5800).slice(0, 6);
@@ -169,8 +178,8 @@ class Game {
   }
 }
 /** Play some seconds of it to a session, `fps` pictures a second. */
-function play(size, { secs = 36, fps = 8, seed = 5, list = ITEMS } = {}) {
-  const game = new Game(size), s = new Session(), rand = random(seed), t0 = 1e12;
+function play(size, { secs = 36, fps = 8, seed = 5, list = ITEMS, exp = 400000, only = () => false } = {}) {
+  const game = Object.assign(new Game(size), { exp }), s = new Session(), rand = random(seed), t0 = 1e12;
   s.feed.names.setItems(list); s.start(t0); s.pace = () => Infinity;     // (however slow this computer)
   let next = 9000, first = true;
   for (let i = 1; i <= secs * fps; i++) {
@@ -181,7 +190,7 @@ function play(size, { secs = 36, fps = 8, seed = 5, list = ITEMS } = {}) {
       const n = 1 + Math.floor(rand() * 2.5);
       for (let k = 0; k < n; k++) { const r = rand(); if (r < 0.4) game.kill(20 + Math.floor(rand() * 200)); else if (r < 0.7) game.meso(1 + Math.floor(rand() * 180)); else game.item(ITEMS[Math.floor(rand() * ITEMS.length)], rand() < 0.15 ? 2 + Math.floor(rand() * 12) : 1); }
     }
-    game.paint();
+    game.only = only(game.t / 1000); game.paint();
     s.look(t0 + game.t, { w: size.W, h: size.H, get: box => game.get(box) });
   }
   return { game, s };
@@ -189,6 +198,8 @@ function play(size, { secs = 36, fps = 8, seed = 5, list = ITEMS } = {}) {
 const sizes = {
   "1366x768 filling a 1392-pixel-high window": { gw: 1366, gh: 768, s: 1.8125, W: 2560, H: 1392 },
   "1920x1200 on a 1080p screen": { gw: 1920, gh: 1200, s: 0.9, W: 1920, H: 1080 },
+  "1920x1200 in its own window, title bar and all": { gw: 1920, gh: 1200, s: 1, W: 1922, H: 1232, mx: 961, by: 1231 },
+  "1366x768 in a window, the display at 125%": { gw: 1366, gh: 768, s: 1.25, W: 1710, H: 1000, mx: 855, by: 999 },
   "1280x720, pixel for pixel": { gw: 1280, gh: 720, s: 1, W: 1280, H: 720 },
   "a stream in part of the picture": { gw: 1366, gh: 768, s: 0.83, W: 1600, H: 900, mx: 860, by: 740 },
   "an unusual width (bigger UI)": { gw: 1536, gh: 864, s: 1.25, W: 1920, H: 1080 },
@@ -198,6 +209,17 @@ for (const [name, size] of Object.entries(sizes)) {
   const { game, s } = play(size), got = Object.fromEntries(s.lootList().map(e => [e.name, e.count])), ok = Object.keys({ ...got, ...game.items }).every(k => got[k] === game.items[k]);
   const miss = Object.keys({ ...got, ...game.items }).filter(k => got[k] !== game.items[k]).map(k => `${k} ${got[k] || 0}/${game.items[k] || 0}`);
   check(`${name}: mesos ${s.mesoGained}/${game.mesos}, EXP ${s.gained()}/${game.gained}, items ${s.itemsSeen}/${Object.values(game.items).reduce((a, b) => a + b, 0)}${miss.length ? ` (${miss.join(", ")})` : ""}`, s.mesoGained === game.mesos && s.gained() === game.gained && ok && s.currentLevel() === 55);
+}
+{
+  // The game can show only the % on its bar: then the level, read off its
+  // tiles, says how much EXP that is (to within the last digit shown).
+  const own = sizes["1920x1200 in its own window, title bar and all"], one = T.expToNext(56) / 10000, near = ({ game, s }, n = 1.5) => Math.abs(s.gained() - game.gained) <= n * one;
+  const told = ({ game, s }) => `EXP ${Math.round(s.gained())}/${game.gained}, level ${s.currentLevel()}, mesos ${s.mesoGained}/${game.mesos}`, same = ({ game, s }) => s.mesoGained === game.mesos && s.currentLevel() === game.level;
+  for (const [name, size] of Object.entries(sizes).slice(1, 3)) { const r = play(size, { only: () => true }); check(`${name}, only the %: ${told(r)}`, near(r) && same(r) && r.s.mode === "pct" && r.s.levels === 0); }
+  const up = play(own, { only: () => true, exp: T.expToNext(55) - 300 });
+  check(`a level-up with only the %: ${told(up)}`, near(up, 3) && same(up) && up.game.level === 56 && up.s.levels === 1 && up.s.lost === 0);
+  const both = play(own, { only: t => t > 14 && t < 26, exp: T.expToNext(55) - 300 });
+  check(`the amount goes away and comes back, with a level-up: ${told(both)}`, near(both, 3) && same(both) && both.game.level === 56 && both.s.levels === 1 && both.s.levelStart === 55 && both.s.mode === "amount" && both.s.lost === 0);
 }
 {
   // items that aren't on the list go by the name shown (a cut-off name as it's cut)

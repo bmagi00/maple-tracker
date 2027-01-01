@@ -3,7 +3,7 @@
 // (feed.js), and keeps the totals. No DOM here, so the same files run in the
 // page and in Node tests.
 import { expToNext, levelFromAmount, ACCEPTED, ExpTracker, PctTracker, MesoTracker } from "./trackers.js?v=__VERSION__";
-import { HudReader } from "./hud.js?v=__VERSION__";
+import { HudReader, CRISP } from "./hud.js?v=__VERSION__";
 import { PickupFeed } from "./feed.js?v=__VERSION__";
 import { BagReader } from "./bag.js?v=__VERSION__";
 import { DigitReader, findHud, readHud } from "./digits.js?v=__VERSION__";
@@ -73,6 +73,7 @@ export class Session {
     this.levelStart = this.pctStart = this.lastDecile = null;
     this.announced = this.lostAnnounced = false;
     this.exp = new ExpTracker(); this.pct = new PctTracker(this.startLevel); this.mode = null; this.votes = []; this.history = []; this.expAt = -Infinity;
+    this.kind = null; this.sameKind = 0; this.pctSince = null; this.levelByHand = false;
     // Mesos come from the pickup messages. The inventory total, while it's
     // open, shows what was spent or sold, and stands in when the messages
     // can't be seen: rises wait in invHeld to be told apart.
@@ -127,9 +128,11 @@ export class Session {
     }
     this.seenAt = now;
   }
-  setLevel(level) {
-    this.startLevel = level; this.pct.setLevel(level);
-    if (this.levelStart === null || this.mode === "pct") this.levelStart = this.pct.startLevel;
+  /** The level, when only the % is shown: read off the level tiles, or
+   *  typed in (then that's the one). */
+  setLevel(level, byHand = false) {
+    this.startLevel = level; this.pct.setLevel(level); this.levelByHand ||= byHand;
+    if (this.levelStart === null || this.mode === "pct") this.levelStart = Math.max(1, level - this.levels);
   }
   /** Another window, or the numbers moved: look for everything again. */
   relocate() { this.hud.lose(); this.oldHud = null; this.feed.lose(); this.bag.lose(); this.seeking = Date.now(); this.nextBackup = 0; }
@@ -150,9 +153,10 @@ export class Session {
     if (this.mode === "amount" && this.exp.last) return this.exp.last[1];
     return this.mode === "pct" ? this.pct.last : null;
   }
-  gained() { return this.mode === "amount" ? this.exp.gained : this.pct.gained; }
-  get lost() { return (this.mode === "amount" ? this.exp.lost : this.pct.lost) || 0; }
-  get levels() { return this.mode === "amount" ? this.exp.levels : this.pct.levels; }
+  // (the two kinds of bar add up: the game can go from one to the other)
+  gained() { const p = this.pct.gained; return p === null && this.mode !== "amount" ? null : this.exp.gained + (p || 0); }
+  get lost() { return this.exp.lost + this.pct.lost; }
+  get levels() { return this.exp.levels + this.pct.levels; }
   get mesos() { return this.mesoSeen || this.feedSeen ? this.mesoGained : null; }
   lootList() { return [...this.loot.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)); }
   /** The summary kept in the saved-sessions history. */
@@ -202,7 +206,7 @@ export class Session {
    *  them ready beforehand. */
   parts(now, W, H) {
     const sure = this.size && this.size[0] === W && this.size[1] === H, out = sure ? [this.feed.box] : [];
-    if (now >= this.nextHud) out.push(this.lootOn && this.middle(W, H), ...(sure ? [this.hud.box, this.bag.box] : []));
+    if (now >= this.nextHud) out.push(this.lootOn && this.middle(W, H), ...(sure ? [this.hud.box, this.hud.levelBox, this.bag.box] : []));
     return out.filter(Boolean);
   }
   /** A thin line across the middle: enough to see the screen go dark. */
@@ -271,9 +275,10 @@ export class Session {
       const r = this.hud.look(get, W, H);
       if (r) {
         text = r.text;
-        // The amount and % go together, or it reads clearly (levels beyond
-        // the table) and the same twice.
-        if (r.fits || (r.lead > (r.fits === null ? 10 : 25) && this.lastText === r.text)) parsed = [r.exp, r.pct];
+        // The amount and % go together, or it's very clear, or the same
+        // twice (a % alone, or a level beyond the table).
+        const again = this.lastText === r.text && (r.fits === null ? r.lead > 10 : r.lead > 25 && r.alike > CRISP);
+        if (r.fits || again || (r.exp === null && r.lead > 60)) parsed = [r.exp, r.pct];
         this.lastText = r.text;
       }
     } else if (this.oldHud) {
@@ -286,10 +291,12 @@ export class Session {
       if (this.lostAnnounced) this.foundBar(now);
       this.lastOk = now; this.status = "tracking";
     }
-    const lostBefore = this.lost, before = this.exp.gained, had = this.progress(), decision = this.track(parsed);
-    if (parsed) this.seen(now, ACCEPTED.has(decision), this.progress() - had);
-    if (this.exp.gained > before || decision === "gain") this.expAt = now;
+    const lostBefore = this.lost, mode = this.mode, had = this.progress(), decision = this.track(now, parsed), more = mode === this.mode ? this.progress() - had : 0;
+    if (parsed) this.seen(now, ACCEPTED.has(decision), more);
+    if (more > 0) this.expAt = now;
     this.noteDecision(now, decision, lostBefore);
+    const lv = this.currentLevel();
+    if (lv && lv !== this.toldLevel) this.onLevel(this.toldLevel = lv);
     const el = this.elapsed(now), g = this.gained();
     if (g !== null && (!this.history.length || el - this.history.at(-1)[0] >= 5)) { this.history.push([el, g]); if (this.history.length > 80) this.history.shift(); }
     const m = this.lookMeso(now, get, W, H);
@@ -297,20 +304,35 @@ export class Session {
                   mesoText: m?.text ?? "", meso: m?.value ?? "", mesoDecision: m?.decision ?? "",
                   pickups: this.feed.showing.map(o => `${o.slot}:${o.type}${o.value}`).join(" "), pickupMesos: this.mesoFromFeed });
   }
-  /** Give a reading to the right tracker: some HUDs show only the %. */
-  track(parsed) {
-    if (parsed && this.mode === null) {
-      this.votes.push(parsed[0] !== null);
-      if (parsed[0] === null && this.votes.length < 3) return "wait-mode";
-      this.mode = this.votes.filter(Boolean).length * 2 >= this.votes.length ? "amount" : "pct";
-    }
-    // (the backup reader saw only the %, and now the amount can be read)
-    if (this.mode === "pct" && parsed && parsed[0] !== null && this.hud.spot) this.mode = "amount";
-    if (this.mode === "amount") return this.exp.update(parsed && parsed[0] !== null ? parsed : null);
+  /** Give a reading to the right tracker: the game can show the amount and
+   *  the %, or only the %. */
+  track(now, parsed) {
+    const kind = parsed && (parsed[0] === null ? "pct" : "amount"), { spot, tile } = this.hud;
+    if (kind) { this.sameKind = kind === this.kind ? this.sameKind + 1 : 1; this.kind = kind; }
+    if (kind && this.mode === null) {
+      // (the backup reader misses an amount now and then: the best of three)
+      this.votes.push(kind);
+      if (!spot && kind === "pct" && this.votes.length < 3) return "wait-mode";
+      this.mode = spot || this.votes.filter(v => v === "pct").length * 2 > this.votes.length ? kind : "amount";
+    } else if (kind && kind !== this.mode && spot && this.sameKind >= 4) this.changeMode(kind, parsed);
+    if (this.mode === "amount") return this.exp.update(kind === "amount" ? parsed : null);
     if (this.mode !== "pct") return "unreadable";
-    const before = this.pct.offset, d = this.pct.update(parsed ? parsed[1] : null);
-    if (this.pct.offset !== before && this.pct.level) this.onLevel(this.pct.level);
+    this.pctSince ??= now;
+    // The level tiles say how much EXP a % is.
+    const level = spot ? tile.level : null;
+    if (level) {
+      if (level !== this.pct.level && !this.levelByHand && (this.pct.last === null || !this.pct.pending.length)) this.setLevel(level);
+      this.hadLevel = true;
+    }
+    const d = this.pct.update(parsed ? parsed[1] : null, level ?? (spot && this.hadLevel ? "soon" : null));
+    if (d === "wait-drop" && this.pct.pending.length === 1) tile.again();     // (a new level?)
     return d;
+  }
+  /** The game now shows the amount too, or no longer: go on from there. */
+  changeMode(kind, [exp, pct]) {
+    if (kind === "pct") this.pct.resume(this.currentLevel() ?? this.hud.level, this.exp.last?.[1] ?? pct);
+    else { const level = levelFromAmount(exp, pct, 0.0055) ?? this.pct.level; if (level) this.pct.setLevel(level); this.exp.resume([exp, pct], level); }
+    this.mode = kind;
   }
 
   // -------------------------------------------------- the pickup messages
@@ -490,7 +512,7 @@ export class Session {
     else if (pct !== null && pctHr > 0) eta = (100 - pct) / pctHr * 3600;
     return {
       running: !!this.running, status: this.status, elapsed: el, held: this.held(now), mode: this.mode, stale: this.running && now - this.lastOk > Session.HOLD * 1000,
-      exp: g, expHr, nowHr, pctHr, level, pct, eta, needsLevel: this.mode === "pct" && !this.pct.startLevel, levels: this.levels, lost: this.lost,
+      exp: g, expHr, nowHr, pctHr, level, pct, eta, needsLevel: this.mode === "pct" && !this.pct.startLevel && now - this.pctSince > 8000, levels: this.levels, lost: this.lost,
       mesos: this.mesos, mesoHr, mesoTotal: this.meso.last, mesoSpent: this.meso.spent, mesoSold: this.mesoSold,
       mesoVisible: !!this.bag.box && now - this.mesoReadAt < 6000, feedActive: !!this.feed.spot && now - this.feed.seenAt < 60000,
       loot: this.lootList(), itemsSeen: this.itemsSeen, map: this.map ? this.map.name : null,

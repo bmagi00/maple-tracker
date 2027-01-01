@@ -587,7 +587,7 @@ $("prompt").onsubmit = e => {
   e.preventDefault();
   const lv = parseInt($("prompt-input").value, 10);
   if (!(lv >= 1 && lv <= 200)) { put($("prompt-error"), "Type your level as a number, like 55."); return; }
-  session.setLevel(lv); store.set("mt.level", lv); $("prompt").hidden = true; render();
+  session.setLevel(lv, true); store.set("mt.level", lv); $("prompt").hidden = true; render();
 };
 $("prompt-cancel").onclick = () => { $("prompt").hidden = true; };
 
